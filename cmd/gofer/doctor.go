@@ -15,6 +15,7 @@ import (
 	"github.com/TangoEnSkai/gofer/internal/config"
 	"github.com/TangoEnSkai/gofer/internal/credentials"
 	"github.com/TangoEnSkai/gofer/internal/launchd"
+	"github.com/TangoEnSkai/gofer/internal/result"
 	"github.com/TangoEnSkai/gofer/internal/routine"
 	"github.com/spf13/cobra"
 )
@@ -23,7 +24,8 @@ import (
 const keyHint = "set GEMINI_API_KEY, or store it in the Keychain: security add-generic-password -s gofer -a gemini -w"
 
 func newDoctorCmd(a *app) *cobra.Command {
-	return &cobra.Command{
+	var out format
+	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check config, credentials, and tools",
 		Long: "Doctor reports the config file, effective model, where the API key comes from\n" +
@@ -36,9 +38,11 @@ func newDoctorCmd(a *app) *cobra.Command {
 			"a warning once a routine is scheduled, because routines deliver without one.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return a.doctor(cmd.Context(), cmd.OutOrStdout())
+			return a.doctor(cmd.Context(), cmd.OutOrStdout(), out)
 		},
 	}
+	addOutputFlag(cmd, &out)
+	return cmd
 }
 
 // level says how bad a doctor finding is.
@@ -50,14 +54,27 @@ const (
 	levelError level = "error"
 )
 
-// report collects doctor's findings and prints one line for each.
+// report collects doctor's findings. As text it prints one line for each as
+// soon as it is known.
 type report struct {
-	w        io.Writer
+	w        io.Writer // nil: print nothing
+	findings []result.Finding
 	problems []string // the errors, for doctor's own error message
 }
 
 func (r *report) row(l level, name, value string) {
-	fmt.Fprintf(r.w, "%-5s  %-12s %s\n", l, name, value)
+	r.line(l, name, value)
+	f := result.Finding{Level: string(l), Check: name, Message: value}
+	if name == "routine" {
+		f.Routine, f.Message, _ = strings.Cut(value, ": ") // see routineState.report
+	}
+	r.findings = append(r.findings, f)
+}
+
+func (r *report) line(l level, name, value string) {
+	if r.w != nil {
+		fmt.Fprintf(r.w, "%-5s  %-12s %s\n", l, name, value)
+	}
 }
 
 // fail prints an error row and records problem.
@@ -67,12 +84,18 @@ func (r *report) fail(name, value, problem string) {
 }
 
 // more continues the row above.
-func (r *report) more(value string) { r.row("", "", value) }
+func (r *report) more(value string) {
+	r.line("", "", value)
+	r.findings[len(r.findings)-1].Message += "; " + value
+}
 
 // doctor writes a setup report to w and returns an error naming any problem
 // that stops gofer from doing what is set up.
-func (a *app) doctor(ctx context.Context, w io.Writer) error {
+func (a *app) doctor(ctx context.Context, w io.Writer, out format) error {
 	r := &report{w: w}
+	if out.json() {
+		r.w = nil
+	}
 	env := routineEnvFrom(ctx)
 
 	cfg, err := a.loadConfig()
@@ -166,6 +189,11 @@ func (a *app) doctor(ctx context.Context, w io.Writer) error {
 		rt.report(r)
 	}
 
+	if out.json() {
+		if err := result.Write(w, result.Doctor{Header: result.NewHeader(), OK: len(r.problems) == 0, Findings: r.findings}); err != nil {
+			return err
+		}
+	}
 	if len(r.problems) > 0 {
 		return fmt.Errorf("doctor: %s", strings.Join(r.problems, "; "))
 	}

@@ -291,10 +291,14 @@ func (r *run) finish(d *routine.Digest, groups map[string][]entry, notes []strin
 			e := &groups[cat][i]
 			e.category = cat
 			d.Attention = r.compare(e) || d.Attention
-			d.Items = append(d.Items, runs.Item{
+			item := runs.Item{
 				URL: e.pr.URL, Repo: e.pr.Repo, Number: e.pr.Number, Title: e.pr.Title,
 				Category: cat, State: e.state, Reason: e.reason, NextAction: e.nextAction,
-			})
+			}
+			if slices.Contains(categories, cat) {
+				item.Signals = e.pr.signals()
+			}
+			d.Items = append(d.Items, item)
 		}
 		if n := len(groups[cat]); n > 0 && cat != watched {
 			d.Counts[cat] = n
@@ -302,7 +306,7 @@ func (r *run) finish(d *routine.Digest, groups map[string][]entry, notes []strin
 	}
 	for _, pr := range hidden {
 		// Recorded, so that the next run knows if it was merged or closed.
-		d.Items = append(d.Items, runs.Item{URL: pr.URL, Repo: pr.Repo, Number: pr.Number, Title: pr.Title, Category: Muted})
+		d.Items = append(d.Items, runs.Item{URL: pr.URL, Repo: pr.Repo, Number: pr.Number, Title: pr.Title, Category: Muted, Signals: pr.signals()})
 	}
 	if d.Headline == "" {
 		d.Headline = strconv.Itoa(total) + " open pull requests"

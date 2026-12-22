@@ -92,6 +92,21 @@ type Item struct {
 	State      string `json:"state,omitempty"` // of a watched issue: open or closed
 	Reason     string `json:"reason,omitempty"`
 	NextAction string `json:"next_action,omitempty"`
+	// Signals are what gofer measured, for an open pull request.
+	Signals *Signals `json:"signals,omitempty"`
+}
+
+// Signals are the facts about an open pull request that a digest rests on.
+type Signals struct {
+	CI                string `json:"ci"`                    // failing, pending, passing, none, or unknown
+	Review            string `json:"review"`                // changes_requested, approved, review_required, none, or unknown
+	Mergeable         string `json:"mergeable"`             // mergeable, conflicting, or unknown
+	MergeState        string `json:"merge_state,omitempty"` // GitHub's mergeStateStatus in lower case, e.g. blocked
+	Draft             bool   `json:"draft"`
+	DaysSinceActivity int    `json:"days_since_activity"`
+	Inactive          bool   `json:"inactive"` // for as long as the spec's stale_after_days
+	StaleLabel        bool   `json:"stale_label"`
+	LastCommentByMe   bool   `json:"last_comment_by_me"`
 }
 
 // Tokens is the model token usage of a run.
