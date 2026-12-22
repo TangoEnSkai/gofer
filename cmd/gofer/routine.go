@@ -40,6 +40,8 @@ type routineEnv struct {
 	// has no GEMINI_API_KEY; nil means the real Keychain.
 	keychain func(context.Context) (credentials.Credential, error)
 	now      func() time.Time // nil: time.Now
+	// browse opens web pages; nil means the default browser.
+	browse func(ctx context.Context, urls ...string) error
 	// How long and how often a scheduled run tries to reach GitHub; zero
 	// means networkWait and networkPoll.
 	wait, poll time.Duration
@@ -66,6 +68,9 @@ func routineEnvFrom(ctx context.Context) routineEnv {
 	}
 	if e.now == nil {
 		e.now = time.Now
+	}
+	if e.browse == nil {
+		e.browse = browse
 	}
 	e.wait = cmp.Or(e.wait, networkWait)
 	e.poll = cmp.Or(e.poll, networkPoll)
@@ -124,6 +129,9 @@ func newRoutineCmd(a *app) *cobra.Command {
 		newRoutineRunCmd(a),
 		newRoutineLogsCmd(),
 		newRoutineShowCmd(a),
+		newRoutineOpenCmd(a),
+		newRoutineMuteCmd(a),
+		newRoutineUnmuteCmd(),
 		newRoutineStatsCmd(),
 	)
 	return cmd

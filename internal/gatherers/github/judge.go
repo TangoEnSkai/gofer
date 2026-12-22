@@ -16,9 +16,12 @@ import (
 	"github.com/TangoEnSkai/gofer/internal/tools/gh"
 )
 
+// NeedsAction is the category of pull requests that wait for the viewer.
+const NeedsAction = "needs_action"
+
 // Judge categories, most urgent first. The digest lists them in this order.
 const (
-	needsAction         = "needs_action"
+	needsAction         = NeedsAction
 	staleRisk           = "stale_risk"
 	readyToMerge        = "ready_to_merge"
 	waitingOnMaintainer = "waiting_on_maintainer"
@@ -31,6 +34,11 @@ var categories = []string{needsAction, staleRisk, readyToMerge, waitingOnMaintai
 // tell whether one asks for something. The fixed rules cannot, so they list
 // the pull requests somebody else spoke on last.
 const needsReply = "needs_reply"
+
+// isOpen reports whether cat is a category of open pull requests.
+func isOpen(cat string) bool {
+	return cat == needsReply || cat == Muted || slices.Contains(categories, cat)
+}
 
 // Categories for what is not an open pull request.
 const (
@@ -46,6 +54,7 @@ var categoryTitles = map[string]string{
 	closed:              "Closed without merging",
 	merged:              "Merged",
 	watched:             "Watched issues",
+	Muted:               "Muted",
 	needsAction:         "Needs action",
 	needsReply:          "May need a reply",
 	staleRisk:           "Stale risk",
@@ -278,7 +287,10 @@ func (r *run) compare(e *entry) (attention bool) {
 	case old.Category != e.category && categoryTitles[old.Category] != "":
 		e.mark = "was: " + categoryTitles[old.Category]
 	}
-	if e.category == needsReply {
+	switch {
+	case old.Category == Muted:
+		return true // It is only back because the viewer wants to hear about it.
+	case e.category == needsReply:
 		// The reason names who spoke last and when.
 		return old.Category != needsReply || old.Reason != e.reason
 	}
@@ -289,7 +301,7 @@ func (r *run) compare(e *entry) (attention bool) {
 // PRs. notes come before the notes about what the gatherer left out.
 func (r *run) finish(d *routine.Digest, groups map[string][]entry, notes []string) {
 	r.mu.Lock()
-	total, date, truncated := len(r.gathered), r.date, r.truncated
+	total, date, truncated, hidden := len(r.gathered), r.date, r.truncated, r.muted
 	r.mu.Unlock()
 	for _, cat := range sections {
 		for i := range groups[cat] {
@@ -305,6 +317,10 @@ func (r *run) finish(d *routine.Digest, groups map[string][]entry, notes []strin
 			d.Counts[cat] = n
 		}
 	}
+	for _, pr := range hidden {
+		// Recorded, so that the next run knows if it was merged or closed.
+		d.Items = append(d.Items, runs.Item{URL: pr.URL, Repo: pr.Repo, Number: pr.Number, Title: pr.Title, Category: Muted})
+	}
 	if d.Headline == "" {
 		d.Headline = strconv.Itoa(total) + " open pull requests"
 	}
@@ -316,13 +332,13 @@ func (r *run) finish(d *routine.Digest, groups map[string][]entry, notes []strin
 		// The search is sorted by last update, so the cut PRs are the
 		// likeliest to go stale.
 		notes = append(notes, fmt.Sprintf("Only the %d most recently updated open pull requests were checked; older ones were skipped. Raise `with.%s` (max %d) in the routine spec.",
-			total, paramLimit, gh.MaxSearchLimit))
+			r.params.limit, paramLimit, gh.MaxSearchLimit))
 	}
-	d.Markdown = markdown(date, d.Headline, notes, groups, d.ItemErrors)
+	d.Markdown = markdown(date, d.Headline, notes, groups, len(hidden), d.ItemErrors)
 }
 
 // markdown renders the digest grouped by category, most urgent first.
-func markdown(date, headline string, notes []string, groups map[string][]entry, problems []routine.ItemError) string {
+func markdown(date, headline string, notes []string, groups map[string][]entry, hidden int, problems []routine.ItemError) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# My open pull requests · %s\n\n**%s**\n", date, headline)
 	for _, note := range notes {
@@ -334,10 +350,13 @@ func markdown(date, headline string, notes []string, groups map[string][]entry, 
 		if len(es) == 0 {
 			continue
 		}
-		if cat == needsReply || slices.Contains(categories, cat) {
+		if isOpen(cat) {
 			open += len(es)
 		}
 		fmt.Fprintf(&b, "\n## %s (%d)\n\n", categoryTitles[cat], len(es))
+		if cat == waitingOnMaintainer {
+			es = waiting(&b, es)
+		}
 		for _, e := range es {
 			mark := ""
 			if e.mark != "" {
@@ -356,7 +375,10 @@ func markdown(date, headline string, notes []string, groups map[string][]entry, 
 			}
 		}
 	}
-	if open == 0 {
+	switch {
+	case open == 0 && hidden > 0:
+		b.WriteString("\nEvery open pull request is muted.\n")
+	case open == 0:
 		b.WriteString("\nNo open pull requests.\n")
 	}
 	if len(problems) > 0 {
@@ -365,5 +387,35 @@ func markdown(date, headline string, notes []string, groups map[string][]entry, 
 			fmt.Fprintf(&b, "- %s: %s\n", p.Target, oneLine(p.Error))
 		}
 	}
+	if hidden > 0 {
+		fmt.Fprintf(&b, "\nMuted pull requests: %d. `gofer routine mute <name>` lists them.\n", hidden)
+	}
 	return b.String()
+}
+
+// waiting writes the pull requests that nobody has to look at today in one
+// line for each repository, and returns the others: those that are new here,
+// where somebody else spoke last, or that have a next step.
+func waiting(b *strings.Builder, es []entry) (rest []entry) {
+	var repos []string
+	quiet := map[string][]entry{}
+	for _, e := range es {
+		if e.mark != "" || e.nextAction != "" || spoke(e.pr) != "" {
+			rest = append(rest, e)
+			continue
+		}
+		if quiet[e.pr.Repo] == nil {
+			repos = append(repos, e.pr.Repo)
+		}
+		quiet[e.pr.Repo] = append(quiet[e.pr.Repo], e)
+	}
+	for _, repo := range repos {
+		slices.SortFunc(quiet[repo], func(a, b entry) int { return a.pr.Number - b.pr.Number })
+		fmt.Fprintf(b, "- %s:", repo)
+		for _, e := range quiet[repo] {
+			fmt.Fprintf(b, " [#%d](%s)", e.pr.Number, e.pr.URL)
+		}
+		b.WriteByte('\n')
+	}
+	return rest
 }

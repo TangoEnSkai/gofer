@@ -81,9 +81,19 @@ func (a *app) routineDryRun(cmd *cobra.Command, name string, bundled bool) error
 	if err != nil {
 		return err
 	}
+	store, err := env.store()
+	if err != nil {
+		return err
+	}
+	mutes, err := store.Mutes(name)
+	if err != nil {
+		return err
+	}
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
-	res, err := routine.Run(ctx, spec, reg, nil, routine.RunOptions{DryRun: true, Deps: routine.Deps{Clock: env.now}})
+	progress, finish := a.progressLine(cmd.ErrOrStderr(), false)
+	res, err := routine.Run(ctx, spec, reg, nil, routine.RunOptions{DryRun: true, Deps: routine.Deps{Clock: env.now, Mutes: mutes, Progress: progress}})
+	finish()
 	if err != nil {
 		return err
 	}
@@ -120,7 +130,14 @@ func (a *app) routineRun(cmd *cobra.Command, name string, opts runOptions) error
 	if err != nil {
 		fmt.Fprintf(errOut, "gofer: warning: the digest will not show what has changed: %v\n", err)
 	}
-	o := a.execRoutine(ctx, env, name, previous, opts, errOut)
+	mutes, err := store.Mutes(name)
+	if err != nil {
+		fmt.Fprintf(errOut, "gofer: warning: nothing is muted in this digest: %v\n", err)
+	}
+	progress, finish := a.progressLine(errOut, opts.scheduled)
+	deps := routine.Deps{Clock: env.now, Previous: previous, Mutes: mutes, Progress: progress}
+	o := a.execRoutine(ctx, env, name, deps, opts, errOut)
+	finish()
 	stopped := ctx.Err() != nil && o.err != nil
 	if stopped {
 		o.err = fmt.Errorf("the run was stopped (%w): %w", context.Cause(ctx), o.err)
@@ -139,6 +156,9 @@ func (a *app) routineRun(cmd *cobra.Command, name string, opts runOptions) error
 	if saveErr == nil {
 		if err := store.Prune(name, runs.DefaultKeep); err != nil {
 			fmt.Fprintf(errOut, "gofer: warning: prune run history: %v\n", err)
+		}
+		if err := endMutes(store, name, rec); err != nil {
+			fmt.Fprintf(errOut, "gofer: warning: %v\n", err)
 		}
 	}
 	// Whoever stopped the run knows about it, or is logging out.
@@ -173,7 +193,7 @@ type outcome struct {
 // and runs the routine. Without an API key the routine runs without a model
 // (ADR-0008). Config problems are usage errors (exit code 2), as for the
 // other commands. A scheduled run first waits for GitHub.
-func (a *app) execRoutine(ctx context.Context, env routineEnv, name string, previous *runs.Record, opts runOptions, errOut io.Writer) (o outcome) {
+func (a *app) execRoutine(ctx context.Context, env routineEnv, name string, deps routine.Deps, opts runOptions, errOut io.Writer) (o outcome) {
 	cfg, err := a.loadConfig()
 	if err != nil {
 		o.err = usageError(err)
@@ -194,7 +214,7 @@ func (a *app) execRoutine(ctx context.Context, env routineEnv, name string, prev
 	if opts.scheduled {
 		waitForGitHub(ctx, env.github(cfg), env.wait, env.poll, errOut)
 	}
-	ropts := routine.RunOptions{Deps: routine.Deps{Clock: env.now, Previous: previous}}
+	ropts := routine.RunOptions{Deps: deps}
 	var m model.LLM
 	if cred, err := a.resolveCredential(ctx); err != nil {
 		o.noKey, ropts.NoModel = true, err.Error()

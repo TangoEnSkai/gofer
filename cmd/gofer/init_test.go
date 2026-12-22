@@ -57,14 +57,21 @@ func newInitFixture(t *testing.T, answers string) *initFixture {
 // run runs `gofer init` and returns what the user saw on stdout.
 func (f *initFixture) run(t *testing.T, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
-	root := newRootCmdFor(f.a)
-	root.SetContext(context.WithValue(context.Background(), routineEnvKey{}, f.env))
+	return executeTyping(t, f.a, f.env, append(args, "init")...)
+}
+
+// executeTyping is executeEnv for a command that asks questions. If a's stdin
+// is a typist, it answers each one after it has been asked.
+func executeTyping(t *testing.T, a *app, env *routineEnv, args ...string) (stdout, stderr string, code int) {
+	t.Helper()
+	root := newRootCmdFor(a)
+	root.SetContext(context.WithValue(context.Background(), routineEnvKey{}, env))
 	var out screen
 	var errOut strings.Builder
-	if p, ok := f.a.stdin.(*typist); ok {
+	if p, ok := a.stdin.(*typist); ok {
 		p.out = &out
 	}
-	code = run(root, append(args, "init"), &out, &errOut)
+	code = run(root, args, &out, &errOut)
 	return out.String(), errOut.String(), code
 }
 
