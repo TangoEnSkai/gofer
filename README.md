@@ -1,33 +1,145 @@
-# gofer
+<p align="center">
+  <img src="docs/assets/banner.svg" alt="gofer: runs your morning errands before you sit down" width="100%">
+</p>
 
-> *gofer* (n.) — an assistant who runs errands. Also: **Go**, and a nod to the gopher.
+<p align="center">
+  <a href="https://github.com/TangoEnSkai/gofer/actions/workflows/ci.yml"><img src="https://github.com/TangoEnSkai/gofer/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI status"></a>
+  <img src="https://img.shields.io/github/go-mod/go-version/TangoEnSkai/gofer?logo=go&logoColor=white&label=Go&color=00ADD8" alt="Go version">
+  <img src="https://img.shields.io/badge/macOS-only-9A66F2?logo=apple&logoColor=white" alt="macOS only">
+  <img src="https://img.shields.io/badge/Gemini-optional-FFB020?logo=googlegemini&logoColor=white" alt="Gemini is optional">
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/TangoEnSkai/gofer?color=2FC387&label=license" alt="Apache 2.0 license"></a>
+</p>
 
-**gofer** is a lightweight, Gemini-powered agent CLI for macOS, built on
-[Google ADK for Go](https://github.com/google/adk-go). It is designed to remove
-developer *toil*: the many small, repetitive, annoying tasks that are too trivial
-for a heavyweight coding agent but still eat your day.
+<p align="center">
+  <a href="#-quick-start">Quick start</a> ·
+  <a href="#-how-it-works">How it works</a> ·
+  <a href="#-what-works-today">What works today</a> ·
+  <a href="#-configuration">Configuration</a> ·
+  <a href="#-safety-and-privacy">Safety</a> ·
+  <a href="docs/roadmap.md">Roadmap</a>
+</p>
 
-It is **not** trying to replace full-featured coding agents. Instead, it works
-alongside them:
+> *gofer* (n.): an assistant who runs errands. Also: **Go**, and a nod to the gopher.
 
-- **Fast & cheap** — defaults to Gemini Flash-class models.
-- **Parallel** — fan out many small tasks at once, each isolated in its own git worktree.
-- **Routines** — schedule recurring chores with launchd.
-- **Hybrid** — delegate heavy work to `claude -p` / `codex exec`, and expose itself
-  as an MCP server so other agents can hand chores *to* gofer.
+**gofer** is a small command-line agent for macOS that takes over developer
+*toil*: the repetitive chores that are too small for a heavyweight coding agent
+but still eat your day. Its first errand checks every pull request you have open
+on GitHub and tells you which ones need you.
 
-## Status
+<p align="center">
+  <img src="docs/assets/demo.svg" alt="A macOS notification says 2 PRs need action. In the terminal, gofer routine show pr-digest lists five pull requests in four groups: needs action, stale risk, ready to merge, and waiting on maintainer." width="100%">
+</p>
 
-🚧 Early development. See [docs/design.md](docs/design.md) and the
-[milestones](https://github.com/TangoEnSkai/gofer/milestones).
+<p align="center"><sub>Real output of <code>gofer</code> for five made-up pull requests. The colours are added here to show the groups.</sub></p>
 
-## Install (once released)
+- 🌅 **Ready before you are.** launchd runs it every weekday at 09:00. No server, no open terminal.
+- 🔑 **Works without an API key.** Fixed rules sort your pull requests. Add a Gemini key and a model reads the comments too.
+- 🪶 **Cheap by design.** Go code collects the facts, so a run makes one model call at most.
+- 🔒 **Read-only routines.** A scheduled run has no tool that could write to GitHub, edit a file, or start a shell.
+
+> [!NOTE]
+> gofer is in early development, and v0.1.0 is not released yet. The pull request
+> digest works today; see [what works today](#-what-works-today) for the rest.
+
+## 🚀 Quick start
+
+You need macOS, [Go](https://go.dev/dl/) 1.21 or newer, and the
+[GitHub CLI](https://cli.github.com), logged in with `gh auth login`.
+
+**1. Install gofer**, and make sure that your shell finds it:
 
 ```sh
 go install github.com/TangoEnSkai/gofer/cmd/gofer@latest
+export PATH="$PATH:$(go env GOPATH)/bin"   # add this line to ~/.zshrc to keep it
 ```
 
-## Configuration
+**2. Choose what it must not look at.** The digest covers every repository that
+your GitHub account can see. To leave out an employer's, for example, create
+`~/.config/gofer/config.toml` before the first run:
+
+```toml
+exclude_owners = ["example-corp"]
+```
+
+**3. Check the setup:**
+
+```sh
+gofer doctor
+```
+
+It ends with `no Gemini API key found` until you add one. The digest does not
+need a key.
+
+**4. Schedule the digest, and run it once now:**
+
+```sh
+gofer routine add pr-digest --from-bundled
+gofer routine run pr-digest
+```
+
+From now on it runs at 09:00 on weekdays. If your Mac is asleep at that time, it
+runs when the Mac wakes up.
+`gofer routine remove pr-digest` stops it.
+
+## 📬 Reading the digest
+
+| | Group | What puts a pull request there | What to do |
+|:-:|---|---|---|
+| 🔴 | **Needs action** | CI is failing, changes were requested, or it has conflicts | Fix it today |
+| 🟠 | **Stale risk** | A stale label, or no activity for 14 days | Comment, ping, or close it |
+| 🟢 | **Ready to merge** | Approved, and no check is failing | Merge it, or ask a maintainer to |
+| 🔵 | **Waiting on maintainer** | You have done your part | Nothing, unless someone else spoke last |
+| ⚪ | **FYI** | Drafts, and anything that could not be checked | Have a look when you have time |
+
+You get a notification when something needs action, may go stale, or failed.
+
+```sh
+gofer routine show pr-digest    # the latest digest
+gofer routine logs pr-digest    # recent runs: status, time, model calls, tokens
+gofer routine list              # schedule, launchd state, last run
+```
+
+To change the time, the 14 days, or when you are notified, edit
+`~/.config/gofer/routines/pr-digest.yaml` and run `gofer routine add pr-digest`
+again.
+
+## 🧭 How it works
+
+<p align="center">
+  <img src="docs/assets/pipeline.svg" alt="launchd starts the routine; Go code gathers pull requests and computes signals; Gemini judges them in one call without tools, or fixed rules sort them; the result is a Markdown digest and a notification." width="100%">
+</p>
+
+Most chores are dozens of lookups and one judgement. gofer does the lookups in
+plain Go, where they are fast, free and testable, and asks a model only for the
+judgement. If there is no model, the digest still arrives, and says so. The
+reasons are written down in [ADR-0002](docs/decisions/0002-gather-then-judge.md)
+and [ADR-0008](docs/decisions/0008-signals-only-digest.md).
+
+## 🧰 What works today
+
+| | Feature | Status |
+|:-:|---|---|
+| 📬 | Scheduled digest of your open pull requests | ✅ Works, with or without a key |
+| 💬 | Interactive chat with file, search, GitHub, edit and `bash` tools; it asks before every edit and command | 🧪 Built, not yet tested with live Gemini |
+| 🤖 | One-shot prompts for scripts: `gofer -p "..."`, with text or JSON output | 🧪 Built, not yet tested with live Gemini |
+| 💾 | Saved sessions: `--continue` and `--resume <id>` | 🧪 Built, not yet tested with live Gemini |
+| 🛠️ | Chores across many repositories, each in its own git worktree, in a sandbox | 🔜 v0.2.0 |
+| 🤝 | Taking chores from Claude Code or Codex as an MCP server, and handing heavy work to them | 🔜 v0.3.0 |
+| 🍺 | Homebrew install and a full-screen terminal UI | 🔜 v1.0.0 |
+
+gofer does **not** try to replace a full coding agent. It works next to one, on
+the jobs that are too small for it. Dates and goals are in the
+[roadmap](docs/roadmap.md).
+
+With an API key, you can also ask it things directly:
+
+```sh
+gofer                                                      # chat
+gofer -p "summarize my open PRs"                           # one answer
+git diff | gofer -p "write a commit message for this diff" # with input
+```
+
+## 🔧 Configuration
 
 ### API key
 
@@ -40,9 +152,6 @@ launchd, which does not load your shell profile:
 security add-generic-password -s gofer -a gemini -w   # prompts for the key
 gofer doctor                                          # shows where the key was found, never the key
 ```
-
-Routines also run without a key: fixed rules then sort what was gathered, and
-the digest says that no model was used.
 
 ### Config file
 
@@ -70,14 +179,40 @@ the `bash` tool: read each one before you confirm it, and remember that
 `--allow-writes` runs them without asking.
 `gofer doctor` shows the list in effect.
 
-> [!WARNING]
-> The Gemini API free tier may use your prompts and responses to improve Google
-> products. Do not send confidential code or data while on the free tier.
+## 🔒 Safety and privacy
+
+| Mode | Can it change anything? |
+|---|---|
+| Scheduled routine | No. The tools that write files or run commands are not part of the run |
+| `gofer -p` | No, unless you add `--allow-writes`, which then runs edits and commands **without asking** |
+| `gofer` (chat) | Yes, after you approve each edit and command |
 
 > [!CAUTION]
-> gofer can run shell commands and edit files. Review its permission settings and
-> keep the sandbox enabled.
+> There is no sandbox yet; it is planned for v0.2.0. A command that you approve,
+> or that `--allow-writes` lets through, runs with all of your own permissions.
+
+> [!WARNING]
+> With an API key, a digest sends the titles, labels, descriptions and latest
+> comments of your open pull requests to Gemini. The free tier may use them to
+> improve Google products. Leave out confidential repositories with
+> `exclude_owners`, or use gofer without a key: then nothing is sent to a model.
+
+## 📚 More
+
+- [Roadmap](docs/roadmap.md): goals, dates, and what decides whether they are met
+- [The chores gofer is built for](docs/toil-tasks.md)
+- [System design](docs/design.md) and [decision records](docs/decisions/README.md)
+- [Milestones](https://github.com/TangoEnSkai/gofer/milestones) and [open issues](https://github.com/TangoEnSkai/gofer/issues)
+
+To work on gofer itself, clone the repository and run `make test`. The tests use
+a scripted model and fake GitHub data, so they need no API key.
 
 ## License
 
-[Apache License 2.0](LICENSE)
+[Apache License 2.0](LICENSE). gofer is built on
+[Google ADK for Go](https://github.com/google/adk-go).
+
+The runner in the banner is inspired by the
+[Go gopher](https://go.dev/blog/gopher), designed by
+[Renée French](https://reneefrench.blogspot.com) and licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
