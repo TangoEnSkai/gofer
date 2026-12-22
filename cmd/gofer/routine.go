@@ -226,7 +226,7 @@ func (a *app) routineAdd(cmd *cobra.Command, name string, fromBundled, force boo
 	job := launchd.Job{
 		Name:       name,
 		Executable: exe,
-		Args:       a.jobArgs(name),
+		Args:       jobArgs(a.configPath, name),
 		Schedule:   schedule,
 		LogPath:    logPath,
 		Env:        xdgEnv(),
@@ -257,24 +257,27 @@ func (a *app) routineAdd(cmd *cobra.Command, name string, fromBundled, force boo
 
 // jobArgs are the arguments launchd passes to gofer. An explicit --config is
 // kept, as an absolute path.
-func (a *app) jobArgs(name string) []string {
+func jobArgs(configPath, name string) []string {
 	var args []string
-	if a.configPath != "" {
-		path, err := filepath.Abs(a.configPath)
+	if configPath != "" {
+		path, err := filepath.Abs(configPath)
 		if err != nil {
-			path = a.configPath
+			path = configPath
 		}
 		args = append(args, "--config", path)
 	}
 	return append(args, "routine", "run", name, "--scheduled")
 }
 
+// xdgVars are the environment variables that move gofer's files.
+var xdgVars = []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"}
+
 // xdgEnv passes the XDG base directories gofer resolves paths from, so the
 // launchd job finds the same routines and writes the same history as the
 // shell that added it.
 func xdgEnv() map[string]string {
 	env := map[string]string{}
-	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+	for _, k := range xdgVars {
 		if v := os.Getenv(k); filepath.IsAbs(v) {
 			env[k] = v
 		}
@@ -374,9 +377,14 @@ func routineList(cmd *cobra.Command) error {
 // launchdState describes a routine's agent in a few words.
 func launchdState(ctx context.Context, m launchd.Manager, name string) string {
 	st, err := m.Status(ctx, name)
-	switch {
-	case err != nil:
+	if err != nil {
 		return "error: " + firstLine(err.Error())
+	}
+	return describeStatus(st)
+}
+
+func describeStatus(st launchd.Status) string {
+	switch {
 	case st.Loaded && st.LastExitCode != nil:
 		return fmt.Sprintf("loaded, last exit %d", *st.LastExitCode)
 	case st.Loaded:

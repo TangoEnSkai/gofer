@@ -168,8 +168,17 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
   - `StandardOutPath` / `StandardErrorPath`: `~/.local/state/gofer/logs/<name>.log`.
   - No secrets: the key comes from Keychain (ADR-0004).
 - `gofer doctor` adds: binary path stable, each plist loaded, Keychain key
-  readable, `gh auth status` OK. A missing Keychain key is a warning for
-  routines, not a problem.
+  readable, `gh auth status` OK.
+  - Every line starts with `ok`, `warn` or `error`. The exit code is 1 only for
+    an `error`: something that stops gofer from doing what is set up, such as an
+    agent that is not loaded, a scheduled routine without a spec, or no `gh`
+    while a routine is scheduled.
+  - No API key is an `error` only while no routine is scheduled. Routines deliver
+    without a key (ADR-0008), so it is a `warn` once one is.
+  - Each installed plist is compared with the one this version and the spec would
+    give. If they differ, doctor prints the `gofer routine add` command that
+    updates it. The binary path, `--config` and XDG directories an agent was
+    installed with are taken as intended.
 
 ## 6. Run history & notifications (#24)
 

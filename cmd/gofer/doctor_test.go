@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/TangoEnSkai/gofer/internal/credentials"
+	"github.com/TangoEnSkai/gofer/internal/routine"
 )
 
 func TestDoctorOK(t *testing.T) {
@@ -20,15 +21,15 @@ func TestDoctorOK(t *testing.T) {
 	}
 	wantPath := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "gofer", "config.toml")
 	assertRows(t, stdout,
-		"config       "+wantPath+" (not found; using defaults)",
-		"model        gemini-flash-latest",
-		"credentials  env:GEMINI_API_KEY",
-		"keychain     key found",
-		"workdir      allowed",
-		"excluded     no GitHub owners",
-		"gh           logged in",
-		"binary       "+homebrewGofer,
-		"routines     none",
+		"ok     config       "+wantPath+" (not found; using defaults)",
+		"ok     model        gemini-flash-latest",
+		"ok     credentials  env:GEMINI_API_KEY",
+		"ok     keychain     key found",
+		"ok     workdir      allowed",
+		"ok     excluded     no GitHub owners",
+		"ok     gh           logged in",
+		"ok     binary       "+homebrewGofer,
+		"ok     routines     none",
 	)
 }
 
@@ -45,35 +46,127 @@ func TestDoctorRoutines(t *testing.T) {
 	if _, stderr, code := executeEnv(t, a, f.env, "routine", "add", "pr-digest", "--from-bundled"); code != 0 {
 		t.Fatalf("add: %s", stderr)
 	}
-	// A spec that is not scheduled, and an agent whose spec is gone.
-	dir := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "gofer", "routines")
-	if err := os.WriteFile(filepath.Join(dir, "later.yaml"), nil, 0o644); err != nil {
-		t.Fatal(err)
+	stdout, stderr, code := executeEnv(t, a, f.env, "doctor")
+	if code != 0 || stderr != "" {
+		t.Errorf("exit code = %d, stderr = %q; want 0 and empty", code, stderr)
 	}
-	if err := os.WriteFile(filepath.Join(f.env.launchd.AgentsDir, "dev.gofer.orphan.plist"), nil, 0o644); err != nil {
-		t.Fatal(err)
-	}
-
-	stdout, _, code := executeEnv(t, a, f.env, "doctor")
-	if code != 0 {
-		t.Errorf("exit code = %d, want 0", code)
-	}
-	assertRows(t, stdout,
-		"routine      later: not scheduled",
-		"routine      orphan: installed, not loaded",
-		"routine      pr-digest: loaded, last exit 0",
-	)
+	assertRows(t, stdout, "ok     routine      pr-digest: loaded, last exit 0")
 
 	// Scheduled routines cannot read GEMINI_API_KEY from the shell, but they
 	// still run without a key (ADR-0008), so that is not a problem.
-	f.env.keychain = func(context.Context) (credentials.Credential, error) {
+	noKey := func(context.Context) (credentials.Credential, error) {
 		return credentials.Credential{}, credentials.ErrNotFound
 	}
-	stdout, stderr, code := executeEnv(t, a, f.env, "doctor")
+	f.env.keychain, a.resolveCredential = noKey, noKey
+	stdout, stderr, code = executeEnv(t, a, f.env, "doctor")
 	if code != 0 {
-		t.Errorf("no Keychain key: exit code = %d, stderr = %q; want 0", code, stderr)
+		t.Errorf("no key: exit code = %d, stderr = %q; want 0", code, stderr)
 	}
-	assertRows(t, stdout, "keychain     no key; scheduled routines deliver signals-only digests; store one with: security add-generic-password -s gofer -a gemini -w")
+	assertRows(t, stdout,
+		"warn   credentials  none: no Gemini API key found; routines work without one",
+		keyHint,
+		"warn   keychain     no key; scheduled routines deliver signals-only digests; store one with: security add-generic-password -s gofer -a gemini -w")
+
+	// Without gh a scheduled routine has nothing to report.
+	a.ghAuthStatus = func(context.Context) error { return errors.New("exit status 1") }
+	stdout, stderr, code = executeEnv(t, a, f.env, "doctor")
+	if code != 1 || !strings.Contains(stderr, "scheduled routines need gh") {
+		t.Errorf("no gh: exit code = %d, stderr = %q; want 1", code, stderr)
+	}
+	assertRows(t, stdout, "error  gh           `gh auth status` failed")
+}
+
+func TestDoctorRoutineProblems(t *testing.T) {
+	const old = "<string>--scheduled</string>"
+	for name, tc := range map[string]struct {
+		change func(t *testing.T, f *routineFakes, spec, plist string)
+		want   string
+		code   int
+	}{
+		"not scheduled": {func(t *testing.T, f *routineFakes, _, plist string) {
+			remove(t, plist)
+			clear(f.launchctl.loaded)
+		}, "ok     routine      pr-digest: not scheduled", 0},
+		"not loaded": {func(_ *testing.T, f *routineFakes, _, _ string) {
+			clear(f.launchctl.loaded)
+		}, "error  routine      pr-digest: installed, not loaded, so it does not run; load it with: gofer routine add pr-digest", 1},
+		"no spec": {func(t *testing.T, _ *routineFakes, spec, _ string) {
+			remove(t, spec)
+		}, "error  routine      pr-digest: scheduled, but it has no spec; remove it with: gofer routine remove pr-digest", 1},
+		"invalid spec": {func(t *testing.T, _ *routineFakes, spec, _ string) {
+			replaceIn(t, spec, "schedule:", "shedule:")
+		}, "error  routine      pr-digest: ", 1},
+		"agent of an older gofer": {func(t *testing.T, _ *routineFakes, _, plist string) {
+			replaceIn(t, plist, old, "")
+		}, "warn   routine      pr-digest: loaded, but with older settings than this gofer or its spec has; update it with: gofer routine add pr-digest", 0},
+		"new schedule": {func(t *testing.T, _ *routineFakes, spec, _ string) {
+			replaceIn(t, spec, "0 9 * * 1-5", "30 8 * * 1-5")
+		}, "warn   routine      pr-digest: loaded, but with older settings", 0},
+		"unreadable agent": {func(t *testing.T, _ *routineFakes, _, plist string) {
+			if err := os.WriteFile(plist, []byte("bplist00"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}, "warn   routine      pr-digest: loaded, but its agent could not be checked", 0},
+		"other binary": {func(t *testing.T, _ *routineFakes, _, plist string) {
+			replaceIn(t, plist, homebrewGofer, "/Users/me/go/bin/gofer")
+		}, "ok     routine      pr-digest: loaded", 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := testApp(t)
+			f := newRoutineFakes(t)
+			if _, stderr, code := executeEnv(t, a, f.env, "routine", "add", "pr-digest", "--from-bundled"); code != 0 {
+				t.Fatalf("add: %s", stderr)
+			}
+			dir, err := routine.DefaultDir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			plist, err := f.env.launchd.PlistPath("pr-digest")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tc.change(t, f, filepath.Join(dir, "pr-digest.yaml"), plist)
+			stdout, stderr, code := executeEnv(t, a, f.env, "doctor")
+			if code != tc.code {
+				t.Errorf("exit code = %d, stderr = %q; want %d", code, stderr, tc.code)
+			}
+			assertRows(t, stdout, tc.want)
+		})
+	}
+}
+
+// An agent installed with --config and moved directories is not outdated.
+func TestDoctorRoutineWithConfig(t *testing.T) {
+	cfg := writeConfig(t, `model = "gemini-2.5-pro"`)
+	a := testApp(t)
+	f := newRoutineFakes(t)
+	if _, stderr, code := executeEnv(t, a, f.env, "--config", cfg, "routine", "add", "pr-digest", "--from-bundled"); code != 0 {
+		t.Fatalf("add: %s", stderr)
+	}
+	stdout, _, _ := executeEnv(t, a, f.env, "doctor")
+	assertRows(t, stdout, "ok     routine      pr-digest: loaded, last exit 0")
+}
+
+func remove(t *testing.T, path string) {
+	t.Helper()
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// replaceIn replaces the one occurrence of old in the file at path.
+func replaceIn(t *testing.T, path, old, new string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(data), old); n != 1 {
+		t.Fatalf("%s contains %q %d times, want once", path, old, n)
+	}
+	if err := os.WriteFile(path, []byte(strings.Replace(string(data), old, new, 1)), 0o644); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestDoctorKeychainSource(t *testing.T) {
@@ -87,7 +180,7 @@ func TestDoctorKeychainSource(t *testing.T) {
 		return credentials.Credential{}, credentials.ErrNotFound
 	}
 	stdout, _, _ := executeEnv(t, a, f.env, "doctor")
-	assertRows(t, stdout, "credentials  keychain", "keychain     key found")
+	assertRows(t, stdout, "ok     credentials  keychain", "ok     keychain     key found")
 }
 
 func TestDoctorBinary(t *testing.T) {
@@ -96,9 +189,9 @@ func TestDoctorBinary(t *testing.T) {
 		err  error
 		want string
 	}{
-		"cellar":   {path: "/opt/homebrew/Cellar/gofer/0.1.0/bin/gofer", want: "binary       /opt/homebrew/Cellar/gofer/0.1.0/bin/gofer (warning: a versioned path"},
-		"go run":   {err: errors.New("launchd: gofer is running from /tmp/go-build1/exe/gofer, a Go build cache"), want: "binary       warning: launchd: gofer is running from /tmp/go-build1"},
-		"homebrew": {path: homebrewGofer, want: "binary       " + homebrewGofer},
+		"cellar":   {path: "/opt/homebrew/Cellar/gofer/0.1.0/bin/gofer", want: "warn   binary       /opt/homebrew/Cellar/gofer/0.1.0/bin/gofer (a versioned path"},
+		"go run":   {err: errors.New("launchd: gofer is running from /tmp/go-build1/exe/gofer, a Go build cache"), want: "warn   binary       launchd: gofer is running from /tmp/go-build1"},
+		"homebrew": {path: homebrewGofer, want: "ok     binary       " + homebrewGofer},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -121,11 +214,11 @@ func TestDoctorConfigAndModelOverride(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	assertRows(t, stdout, "config       "+cfg, "model        gemini-2.5-flash-lite",
-		"excluded     Secret-Corp, other (GitHub owners gofer never queries)")
+	assertRows(t, stdout, "ok     config       "+cfg, "ok     model        gemini-2.5-flash-lite",
+		"ok     excluded     Secret-Corp, other (GitHub owners gofer never queries)")
 
 	stdout, _, _ = runDoctor(t, testApp(t), "--config", cfg, "--model", "gemini-2.5-pro")
-	assertRows(t, stdout, "model        gemini-2.5-pro (--model)")
+	assertRows(t, stdout, "ok     model        gemini-2.5-pro (--model)")
 }
 
 func TestDoctorNoKey(t *testing.T) {
@@ -140,7 +233,7 @@ func TestDoctorNoKey(t *testing.T) {
 	if code != 1 {
 		t.Errorf("exit code = %d, want 1", code)
 	}
-	assertRows(t, stdout, "credentials  none: no Gemini API key found", keyHint)
+	assertRows(t, stdout, "error  credentials  none: no Gemini API key found", keyHint)
 	if want := "gofer: doctor: no Gemini API key found\n"; stderr != want {
 		t.Errorf("stderr = %q, want %q", stderr, want)
 	}
@@ -152,7 +245,7 @@ func TestDoctorInvalidConfig(t *testing.T) {
 	if code != 1 || !strings.Contains(stderr, "invalid config") {
 		t.Errorf("exit code = %d, stderr = %q; want 1 and invalid config", code, stderr)
 	}
-	assertRows(t, stdout, "config       error: config "+cfg, "model        gemini-flash-latest")
+	assertRows(t, stdout, "error  config       config "+cfg, "ok     model        gemini-flash-latest")
 }
 
 func TestDoctorDeniedWorkdir(t *testing.T) {
@@ -164,7 +257,7 @@ func TestDoctorDeniedWorkdir(t *testing.T) {
 	if code != 0 {
 		t.Errorf("exit code = %d, want 0 (a denied workdir is reported, not fatal)", code)
 	}
-	assertRows(t, stdout, "workdir      refusing to run in ")
+	assertRows(t, stdout, "warn   workdir      refusing to run in ")
 }
 
 func TestDoctorGh(t *testing.T) {
@@ -172,8 +265,8 @@ func TestDoctorGh(t *testing.T) {
 		err  error
 		want string
 	}{
-		"not installed": {&exec.Error{Name: "gh", Err: exec.ErrNotFound}, "gh           not installed"},
-		"logged out":    {errors.New("exit status 1"), "gh           `gh auth status` failed"},
+		"not installed": {&exec.Error{Name: "gh", Err: exec.ErrNotFound}, "warn   gh           not installed"},
+		"logged out":    {errors.New("exit status 1"), "warn   gh           `gh auth status` failed"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
