@@ -185,8 +185,10 @@ func (j Job) Plist() ([]byte, error) {
 	w.key("StandardErrorPath")
 	w.str(j.LogPath)
 
+	// Not Background: that runs the job at the lowest priority, and on a busy
+	// Mac gh then gets no CPU before its timeout.
 	w.key("ProcessType")
-	w.str("Background")
+	w.str("Standard")
 
 	b.WriteString("</dict>\n</plist>\n")
 	return b.Bytes(), nil

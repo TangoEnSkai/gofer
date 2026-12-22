@@ -106,7 +106,7 @@ func TestPlistEscapesStrings(t *testing.T) {
 			inText = false
 		}
 	}
-	for _, s := range append(job.texts(), "Background", "dev.gofer.tricky-1") {
+	for _, s := range append(job.texts(), "Standard", "dev.gofer.tricky-1") {
 		if !slices.Contains(got, s) {
 			t.Errorf("plist does not round-trip %q; decoded strings: %q", s, got)
 		}
@@ -129,7 +129,7 @@ func TestPlistEscapesStrings(t *testing.T) {
 		"EnvironmentVariables": map[string]any{"PATH": "/custom/bin:/bin", "GOFER_NOTE": job.Env["GOFER_NOTE"]},
 		"StandardOutPath":      job.LogPath,
 		"StandardErrorPath":    job.LogPath,
-		"ProcessType":          "Background",
+		"ProcessType":          "Standard",
 	}
 	if got := plutilJSON(t, data); !reflect.DeepEqual(got, want) {
 		t.Errorf("plutil decoded\n  %#v\nwant\n  %#v", got, want)
