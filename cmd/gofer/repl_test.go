@@ -3,13 +3,16 @@ package main
 import (
 	"context"
 	"errors"
+	"io"
 	"iter"
 	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"google.golang.org/adk/v2/model"
 	"google.golang.org/genai"
@@ -25,21 +28,142 @@ func replApp(t *testing.T, m model.LLM, input string) (*app, chan os.Signal) {
 	inTempDir(t)
 	a := withModel(testApp(t), m)
 	a.term = terminal{stdinTTY: true, stdoutTTY: true, stderrTTY: true}
-	a.stdin = strings.NewReader(input)
+	a.stdin = &typist{lines: strings.SplitAfter(input, "\n")}
 	sigs := make(chan os.Signal, 1)
 	a.interrupts = func() (<-chan os.Signal, func()) { return sigs, func() {} }
 	return a, sigs
+}
+
+// typist is a person at the terminal: they type the next line only when gofer
+// asks for one.
+type typist struct {
+	lines []string
+	out   *screen
+	typed int
+}
+
+func (p *typist) Read(b []byte) (int, error) {
+	if len(p.lines) == 0 || p.lines[0] == "" {
+		return 0, io.EOF
+	}
+	for deadline := time.Now().Add(10 * time.Second); p.out.prompts() <= p.typed; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			return 0, errors.New("typist: gofer did not ask for input")
+		}
+	}
+	p.typed++
+	n := copy(b, p.lines[0])
+	p.lines = p.lines[1:]
+	return n, nil
+}
+
+// screen is the standard output that a typist watches.
+type screen struct {
+	mu    sync.Mutex
+	buf   strings.Builder
+	asked int // prompts printed so far; each is one write
+}
+
+func (s *screen) Write(p []byte) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if string(p) == "> " || strings.HasSuffix(string(p), "[a]lways: ") {
+		s.asked++
+	}
+	return s.buf.Write(p)
+}
+
+func (s *screen) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
+}
+
+func (s *screen) prompts() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.asked
 }
 
 // runREPL runs the REPL with args to completion and fails the test on a
 // non-zero exit.
 func runREPL(t *testing.T, a *app, args ...string) (stdout, stderr string) {
 	t.Helper()
-	stdout, stderr, code := execute(t, a, args...)
-	if code != exitOK {
-		t.Fatalf("exit code = %d, stderr = %q", code, stderr)
+	var out screen
+	var errOut strings.Builder
+	if p, ok := a.stdin.(*typist); ok {
+		p.out = &out
 	}
-	return stdout, stderr
+	if code := run(newRootCmdFor(a), args, &out, &errOut); code != exitOK {
+		t.Fatalf("exit code = %d, stderr = %q", code, errOut.String())
+	}
+	return out.String(), errOut.String()
+}
+
+// A pasted text is one prompt, so no line of it can answer a question or cost
+// a model call of its own.
+func TestREPLPasteIsOnePrompt(t *testing.T) {
+	const pasted = "Fix the CI config. Options I was given:\na\nb\n"
+	m := touchScript()
+	a, _ := replApp(t, m, "")
+	a.stdin = strings.NewReader(pasted)
+	stdout, _ := runREPL(t, a)
+	if _, err := os.Stat("ran.txt"); err == nil {
+		t.Errorf("a pasted line approved the command:\n%s", stdout)
+	}
+	reqs := m.Requests()
+	if len(reqs) != 2 || userText(reqs[0]) != strings.TrimSpace(pasted) {
+		t.Errorf("%d model requests, the first with %q; want 2 and the whole text", len(reqs), userText(reqs[0]))
+	}
+}
+
+// What was typed before the question was shown must not answer it, not even a
+// line that says "a".
+func TestREPLTypeAheadDoesNotApprove(t *testing.T) {
+	for answer, wantRan := range map[string]bool{"y\n": true, "n\n": false, "": false} {
+		r, w := io.Pipe()
+		call := llmtest.Call(shell.Name, map[string]any{"command": "touch ran.txt"})
+		m := llmtest.New(func(req *model.LLMRequest) (*model.LLMResponse, error) {
+			io.WriteString(w, "a\nb\n") // while the model is thinking
+			go func() {
+				time.Sleep(10 * typeAheadQuiet)
+				io.WriteString(w, answer)
+				w.Close()
+			}()
+			return call(req)
+		}, llmtest.Text("done"))
+		a, _ := replApp(t, m, "")
+		a.stdin = r
+		go io.WriteString(w, "make a marker\n")
+		stdout, _ := runREPL(t, a)
+		if _, err := os.Stat("ran.txt"); (err == nil) != wantRan {
+			t.Errorf("answer %q: command ran = %v, want %v:\n%s", answer, err == nil, wantRan, stdout)
+		}
+		if !strings.Contains(stdout, "(ignored 2 line(s) entered before this question)") {
+			t.Errorf("answer %q: the user is not told about the ignored lines:\n%s", answer, stdout)
+		}
+	}
+}
+
+// Ctrl-C at the question rejects the command without waiting for Enter.
+func TestREPLInterruptAtQuestion(t *testing.T) {
+	r, w := io.Pipe()
+	defer w.Close()
+	a, sigs := replApp(t, touchScript(), "")
+	a.stdin = r
+	go func() {
+		io.WriteString(w, "make a marker\n")
+		time.Sleep(10 * typeAheadQuiet)
+		sigs <- os.Interrupt
+		time.Sleep(2 * typeAheadQuiet)
+		io.WriteString(w, "/exit\n")
+	}()
+	if stdout, _ := runREPL(t, a); !strings.Contains(stdout, "(turn canceled)") {
+		t.Errorf("stdout:\n%s", stdout)
+	}
+	if _, err := os.Stat("ran.txt"); err == nil {
+		t.Error("the command ran")
+	}
 }
 
 func TestREPLChat(t *testing.T) {
@@ -102,9 +226,13 @@ func TestREPLConfirm(t *testing.T) {
 			a, _ := replApp(t, m, "make a marker\n"+tc.answers)
 			stdout, _ := runREPL(t, a)
 
+			question := "? bash: create a marker\n  $ touch ran.txt\n"
+			if tc.answers != "" { // nobody is left to ask at the end of input
+				question += "Allow? [y]es / [n]o / [a]lways: "
+			}
 			for _, want := range []string{
 				"▸ bash(command=\"touch ran.txt\", description=\"create a marker\")\n",
-				"? bash: create a marker\n  $ touch ran.txt\nAllow? [y]es / [n]o / [a]lways: ",
+				question,
 				"done\n",
 			} {
 				if !strings.Contains(stdout, want) {
