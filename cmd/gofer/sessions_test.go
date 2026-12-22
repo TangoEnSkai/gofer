@@ -180,7 +180,7 @@ func TestREPLSavesSessionOnFirstMessage(t *testing.T) {
 		t.Errorf("stored sessions = %+v, want none for an unused REPL", got)
 	}
 
-	a.stdin = strings.NewReader("fix the build\n/session\n")
+	a.stdin = &typist{lines: []string{"fix the build\n", "/session\n"}}
 	stdout, _ := runREPL(t, withModel(a, llmtest.New(llmtest.Text("done"))))
 	got := storedSessions(t, "")
 	if len(got) != 1 || got[0].Mode != "interactive" || got[0].FirstMessage != "fix the build" {
