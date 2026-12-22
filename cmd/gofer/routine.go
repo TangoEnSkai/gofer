@@ -226,7 +226,7 @@ func (a *app) routineAdd(cmd *cobra.Command, name string, fromBundled, force boo
 	job := launchd.Job{
 		Name:       name,
 		Executable: exe,
-		Args:       a.jobArgs(name),
+		Args:       jobArgs(a.configPath, name),
 		Schedule:   schedule,
 		LogPath:    logPath,
 		Env:        xdgEnv(),
@@ -257,24 +257,27 @@ func (a *app) routineAdd(cmd *cobra.Command, name string, fromBundled, force boo
 
 // jobArgs are the arguments launchd passes to gofer. An explicit --config is
 // kept, as an absolute path.
-func (a *app) jobArgs(name string) []string {
+func jobArgs(configPath, name string) []string {
 	var args []string
-	if a.configPath != "" {
-		path, err := filepath.Abs(a.configPath)
+	if configPath != "" {
+		path, err := filepath.Abs(configPath)
 		if err != nil {
-			path = a.configPath
+			path = configPath
 		}
 		args = append(args, "--config", path)
 	}
 	return append(args, "routine", "run", name, "--scheduled")
 }
 
+// xdgVars are the environment variables that move gofer's files.
+var xdgVars = []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"}
+
 // xdgEnv passes the XDG base directories gofer resolves paths from, so the
 // launchd job finds the same routines and writes the same history as the
 // shell that added it.
 func xdgEnv() map[string]string {
 	env := map[string]string{}
-	for _, k := range []string{"XDG_CONFIG_HOME", "XDG_STATE_HOME"} {
+	for _, k := range xdgVars {
 		if v := os.Getenv(k); filepath.IsAbs(v) {
 			env[k] = v
 		}
@@ -326,11 +329,28 @@ func loadSpec(dir, name string) (routine.Spec, error) {
 	spec, err := routine.Load(dir, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		if _, berr := fs.Stat(routine.Bundled, "bundled/"+name+".yaml"); berr == nil {
-			err = fmt.Errorf("%w; add the bundled routine with: gofer routine add %s --from-bundled", err, name)
+			err = fmt.Errorf("%w; try the bundled routine with: gofer routine run %s --bundled, or schedule it with: gofer routine add %s --from-bundled", err, name, name)
 		}
 		return spec, usageError(err)
 	}
 	return spec, err
+}
+
+// findSpec returns the spec of a routine from the routines directory, or the
+// one shipped with gofer.
+func findSpec(name string, bundled bool) (routine.Spec, error) {
+	if bundled {
+		spec, err := routine.LoadBundled(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			err = usageError(fmt.Errorf("no bundled routine is called %q (bundled: %s)", name, strings.Join(bundledNames(), ", ")))
+		}
+		return spec, err
+	}
+	dir, err := routine.DefaultDir()
+	if err != nil {
+		return routine.Spec{}, err
+	}
+	return loadSpec(dir, name)
 }
 
 func newRoutineListCmd() *cobra.Command {
@@ -374,9 +394,14 @@ func routineList(cmd *cobra.Command) error {
 // launchdState describes a routine's agent in a few words.
 func launchdState(ctx context.Context, m launchd.Manager, name string) string {
 	st, err := m.Status(ctx, name)
-	switch {
-	case err != nil:
+	if err != nil {
 		return "error: " + firstLine(err.Error())
+	}
+	return describeStatus(st)
+}
+
+func describeStatus(st launchd.Status) string {
+	switch {
 	case st.Loaded && st.LastExitCode != nil:
 		return fmt.Sprintf("loaded, last exit %d", *st.LastExitCode)
 	case st.Loaded:
@@ -444,7 +469,9 @@ func newRoutineLogsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "logs <name>",
 		Short: "Show a routine's recent runs",
-		Args:  oneName,
+		Long: "Logs lists a routine's runs, newest first. STARTED is in local time. The run ID\n" +
+			"is in UTC; pass it to `gofer routine show` to read that run's digest.",
+		Args: oneName,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return routineLogs(cmd, args[0], n)
 		},
@@ -471,7 +498,7 @@ func routineLogs(cmd *cobra.Command, name string, n int) error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "RUN\tSTATUS\tTIME\tCALLS\tTOKENS\tRESULT")
+	fmt.Fprintln(tw, "RUN\tSTARTED\tSTATUS\tTIME\tCALLS\tTOKENS\tRESULT")
 	for _, r := range recs {
 		result := notify.Summary(r.Counts)
 		if r.Status == runs.StatusFailed {
@@ -484,25 +511,30 @@ func routineLogs(cmd *cobra.Command, name string, n int) error {
 				result += " (signals only)"
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\n", r.ID, r.Status, r.Duration().Round(100*time.Millisecond), r.ModelCalls, r.Tokens.Total, result)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%d\t%s\n", r.ID, r.StartedAt.Local().Format("Mon 01-02 15:04"), r.Status, r.Duration().Round(100*time.Millisecond), r.ModelCalls, r.Tokens.Total, result)
 	}
 	return tw.Flush()
 }
 
 func newRoutineShowCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "show <name>",
-		Short: "Print a routine's latest digest",
-		Args:  oneName,
+		Use:   "show <name> [run-id]",
+		Short: "Print a routine's latest digest, or an older one",
+		Long: "Show prints the digest of a routine's newest run. With a run ID, which `gofer\n" +
+			"routine logs` lists, it prints the digest of that run.",
+		Example: "  gofer routine show pr-digest\n  gofer routine show pr-digest 20260926T090000Z",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 2 {
+				args = args[:1]
+			}
+			return oneName(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			store, err := routineEnvFrom(cmd.Context()).store()
-			if err != nil {
-				return err
+			id := ""
+			if len(args) == 2 {
+				id = args[1]
 			}
-			_, digest, err := store.Latest(args[0])
-			if errors.Is(err, runs.ErrNoRuns) {
-				return fmt.Errorf("no runs recorded for %s yet; run it with: gofer routine run %s", args[0], args[0])
-			}
+			_, digest, err := savedRun(cmd.Context(), args[0], id)
 			if err != nil {
 				return err
 			}
@@ -510,6 +542,27 @@ func newRoutineShowCmd() *cobra.Command {
 			return err
 		},
 	}
+}
+
+// savedRun returns the routine's run with the given ID, or its newest run when
+// id is empty. The error says what to do when there is none.
+func savedRun(ctx context.Context, name, id string) (runs.Record, string, error) {
+	store, err := routineEnvFrom(ctx).store()
+	if err != nil {
+		return runs.Record{}, "", err
+	}
+	if id != "" {
+		rec, digest, err := store.Get(name, id)
+		if errors.Is(err, runs.ErrNoRun) {
+			err = usageError(fmt.Errorf("%w; list the runs with: gofer routine logs %s -n 0", err, name))
+		}
+		return rec, digest, err
+	}
+	rec, digest, err := store.Latest(name)
+	if errors.Is(err, runs.ErrNoRuns) {
+		err = fmt.Errorf("no runs recorded for %s yet; run it with: gofer routine run %s", name, name)
+	}
+	return rec, digest, err
 }
 
 // firstLine returns the first line of s, shortened for a table cell or a

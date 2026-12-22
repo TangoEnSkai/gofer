@@ -276,7 +276,7 @@ func TestRoutineRun(t *testing.T) {
 	want := []notify.Notification{{
 		Title:    "gofer · pr-digest",
 		Subtitle: "1 PR needs action: octo/a#1",
-		Body:     "1 needs action · 1 waiting on maintainer",
+		Body:     "1 needs action · 1 waiting on maintainer → gofer routine show pr-digest",
 	}}
 	if got := f.notes.sent(); !slices.Equal(got, want) {
 		t.Errorf("notifications = %+v, want %+v", got, want)
@@ -437,7 +437,7 @@ func TestRoutineRunSignalsOnly(t *testing.T) {
 			want := []notify.Notification{{
 				Title:    "gofer · pr-digest",
 				Subtitle: "1 PR needs action: octo/a#1",
-				Body:     "1 needs action · 1 waiting on maintainer · signals only, no model",
+				Body:     "1 needs action · 1 waiting on maintainer · signals only, no model → gofer routine show pr-digest",
 			}}
 			if got := f.notes.sent(); !slices.Equal(got, want) {
 				t.Errorf("notifications = %+v, want %+v", got, want)
@@ -942,8 +942,8 @@ func TestRoutineLogsAndShow(t *testing.T) {
 	}
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	if len(lines) != 3 || !strings.HasPrefix(lines[0], "RUN") ||
-		!strings.HasPrefix(lines[1], "20260927T090000Z  failed") || !strings.Contains(lines[1], "gh (GitHub CLI) is not installed") ||
-		!strings.HasPrefix(lines[2], "20260926T090000Z  ok") || !strings.Contains(lines[2], "1000    1 needs action · 1 waiting on maintainer") {
+		!strings.HasPrefix(lines[1], "20260927T090000Z  "+testNow.Add(24*time.Hour).Local().Format("Mon 01-02 15:04")+"  failed") || !strings.Contains(lines[1], "gh (GitHub CLI) is not installed") ||
+		!strings.HasPrefix(lines[2], "20260926T090000Z  "+testNow.Local().Format("Mon 01-02 15:04")+"  ok") || !strings.Contains(lines[2], "1000    1 needs action · 1 waiting on maintainer") {
 		t.Errorf("logs:\n%s", stdout)
 	}
 	if stdout, _, _ := executeEnv(t, a, f.env, "routine", "logs", "pr-digest", "-n", "1"); strings.Count(stdout, "\n") != 2 {
@@ -954,6 +954,15 @@ func TestRoutineLogsAndShow(t *testing.T) {
 	if code != 0 || !strings.HasPrefix(stdout, "# pr-digest · run failed") {
 		t.Errorf("show: exit code = %d, want the newest (failed) digest:\n%s", code, stdout)
 	}
+	stdout, _, code = executeEnv(t, a, f.env, "routine", "show", "pr-digest", "20260926T090000Z")
+	if code != 0 || !strings.Contains(stdout, "octo/a#1") || strings.Contains(stdout, "run failed") {
+		t.Errorf("show an older run: exit code = %d:\n%s", code, stdout)
+	}
+	for _, id := range []string{"20260925T090000Z", "yesterday", "../../config"} {
+		if _, stderr, code := executeEnv(t, a, f.env, "routine", "show", "pr-digest", id); code != exitUsage || !strings.Contains(stderr, "gofer routine logs pr-digest -n 0") {
+			t.Errorf("show %s: exit code = %d, stderr = %q; want 2 and how to list the runs", id, code, stderr)
+		}
+	}
 }
 
 func TestRoutineUsageErrors(t *testing.T) {
@@ -963,6 +972,7 @@ func TestRoutineUsageErrors(t *testing.T) {
 		{"routine", "run"},
 		{"routine", "run", "a", "b"},
 		{"routine", "show", "../etc"},
+		{"routine", "show", "pr-digest", "20260926T090000Z", "x"},
 		{"routine", "logs", "pr-digest", "-n", "-1"},
 		{"routine", "list", "extra"},
 		{"routine", "run", "pr-digest", "--nope"},

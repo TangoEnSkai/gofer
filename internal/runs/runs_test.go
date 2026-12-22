@@ -254,6 +254,23 @@ func TestNoRuns(t *testing.T) {
 	}
 }
 
+func TestGet(t *testing.T) {
+	s := newStore(t)
+	start := time.Date(2026, 9, 26, 9, 0, 0, 0, time.UTC)
+	old := save(t, s, record("pr-digest", start), "old")
+	save(t, s, record("pr-digest", start.Add(time.Hour)), "new")
+
+	rec, digest, err := s.Get("pr-digest", old.ID)
+	if err != nil || rec.ID != old.ID || digest != "old" {
+		t.Errorf("Get = %q, %q, %v; want the older run", rec.ID, digest, err)
+	}
+	for _, id := range []string{"20260101T000000Z", "", "latest", "../pr-digest/" + old.ID} {
+		if _, _, err := s.Get("pr-digest", id); !errors.Is(err, ErrNoRun) {
+			t.Errorf("Get(%q): err = %v, want ErrNoRun", id, err)
+		}
+	}
+}
+
 func TestListIgnoresOtherFiles(t *testing.T) {
 	s := newStore(t)
 	p := save(t, s, record("pr-digest", t0), "d")

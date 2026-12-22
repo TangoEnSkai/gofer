@@ -203,6 +203,19 @@ func LoadFS(fsys fs.FS, dir string) ([]Spec, error) {
 	return specs, errors.Join(errs...)
 }
 
+// LoadBundled returns the bundled spec called name. The error wraps
+// fs.ErrNotExist when there is none.
+func LoadBundled(name string) (Spec, error) {
+	if err := ValidateName(name); err != nil {
+		return Spec{}, fmt.Errorf("routine: %w", err)
+	}
+	b, err := fs.ReadFile(Bundled, path.Join("bundled", name+".yaml"))
+	if err != nil {
+		return Spec{}, fmt.Errorf("bundled routine %q: %w", name, err)
+	}
+	return parseNamed(b, name)
+}
+
 // parseNamed parses b and checks that the spec's name matches its file name.
 func parseNamed(b []byte, name string) (Spec, error) {
 	s, err := Parse(b)

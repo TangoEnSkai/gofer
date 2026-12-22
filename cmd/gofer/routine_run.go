@@ -26,7 +26,8 @@ import (
 const runTimeout = 15 * time.Minute
 
 func newRoutineRunCmd(a *app) *cobra.Command {
-	var dryRun, noNotify, scheduled bool
+	var dryRun bool
+	var opts runOptions
 	cmd := &cobra.Command{
 		Use:   "run <name>",
 		Short: "Run a routine once",
@@ -34,37 +35,45 @@ func newRoutineRunCmd(a *app) *cobra.Command {
 			"digest and a run record, also when the run fails (exit code 1). It then posts a\n" +
 			"notification per the routine's notify policy. Without an API key, or when the\n" +
 			"model call fails, fixed rules sort the data instead and the digest says so.\n" +
-			"--dry-run only gathers and prints what the model would see; it needs no API key\n" +
-			"and saves nothing.",
-		Example: "  gofer routine run pr-digest --dry-run\n  gofer routine run pr-digest --no-notify",
+			"--bundled runs the routine as shipped with gofer, so you can try it before you\n" +
+			"schedule it. --dry-run only gathers and prints what the model would see; it\n" +
+			"needs no API key and saves nothing.",
+		Example: "  gofer routine run pr-digest --bundled\n  gofer routine run pr-digest --dry-run\n  gofer routine run pr-digest --no-notify",
 		Args:    oneName,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if dryRun {
-				return a.routineDryRun(cmd, args[0])
+			if opts.bundled && opts.scheduled {
+				return usageError(errors.New("--bundled is for trying a routine and cannot be combined with --scheduled"))
 			}
-			return a.routineRun(cmd, args[0], noNotify, scheduled)
+			if dryRun {
+				return a.routineDryRun(cmd, args[0], opts.bundled)
+			}
+			return a.routineRun(cmd, args[0], opts)
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "gather and print the judge's instruction and input; no model call")
-	cmd.Flags().BoolVar(&noNotify, "no-notify", false, "do not post a notification")
-	cmd.Flags().BoolVar(&scheduled, "scheduled", false, "the run was started by launchd: wait for the network, and count it in stats")
+	cmd.Flags().BoolVar(&opts.noNotify, "no-notify", false, "do not post a notification")
+	cmd.Flags().BoolVar(&opts.bundled, "bundled", false, "use the spec shipped with gofer; no spec file is needed or written")
+	cmd.Flags().BoolVar(&opts.scheduled, "scheduled", false, "the run was started by launchd: wait for the network, and count it in stats")
 	return cmd
+}
+
+// runOptions are the flags of `gofer routine run`.
+type runOptions struct {
+	noNotify  bool // post no notification
+	bundled   bool // use the spec shipped with gofer
+	scheduled bool // launchd started the run
 }
 
 // routineDryRun prints what the judge would see. It needs no API key, but it
 // does query GitHub, so it applies the config's excluded owners.
-func (a *app) routineDryRun(cmd *cobra.Command, name string) error {
+func (a *app) routineDryRun(cmd *cobra.Command, name string, bundled bool) error {
 	ctx := cmd.Context()
 	env := routineEnvFrom(ctx)
 	cfg, err := a.loadConfig()
 	if err != nil {
 		return usageError(err)
 	}
-	dir, err := routine.DefaultDir()
-	if err != nil {
-		return err
-	}
-	spec, err := loadSpec(dir, name)
+	spec, err := findSpec(name, bundled)
 	if err != nil {
 		return err
 	}
@@ -89,19 +98,15 @@ func (a *app) routineDryRun(cmd *cobra.Command, name string) error {
 //
 // A person who mistypes a routine's name only gets the error. A scheduled run
 // without a spec is recorded, because nobody is there to read the error.
-func (a *app) routineRun(cmd *cobra.Command, name string, noNotify, scheduled bool) error {
+func (a *app) routineRun(cmd *cobra.Command, name string, opts runOptions) error {
 	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
 	// launchd stops a job with SIGTERM, at logout for example, and waits
 	// before it kills it. That is enough time to record the run.
 	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	env := routineEnvFrom(ctx)
-	if !scheduled {
-		dir, err := routine.DefaultDir()
-		if err != nil {
-			return err
-		}
-		if _, err := loadSpec(dir, name); errors.Is(err, fs.ErrNotExist) {
+	if !opts.scheduled {
+		if _, err := findSpec(name, opts.bundled); errors.Is(err, fs.ErrNotExist) || opts.bundled && err != nil {
 			return err
 		}
 	}
@@ -115,14 +120,14 @@ func (a *app) routineRun(cmd *cobra.Command, name string, noNotify, scheduled bo
 	if err != nil {
 		fmt.Fprintf(errOut, "gofer: warning: the digest will not show what has changed: %v\n", err)
 	}
-	o := a.execRoutine(ctx, env, name, previous, scheduled, errOut)
+	o := a.execRoutine(ctx, env, name, previous, opts, errOut)
 	stopped := ctx.Err() != nil && o.err != nil
 	if stopped {
 		o.err = fmt.Errorf("the run was stopped (%w): %w", context.Cause(ctx), o.err)
 	}
 	rec := o.record(name, started, started.Add(time.Since(t0)))
 	rec.Trigger = runs.TriggerManual
-	if scheduled {
+	if opts.scheduled {
 		rec.Trigger = runs.TriggerSchedule
 	}
 	digest := o.res.Digest.Markdown
@@ -137,7 +142,7 @@ func (a *app) routineRun(cmd *cobra.Command, name string, noNotify, scheduled bo
 		}
 	}
 	// Whoever stopped the run knows about it, or is logging out.
-	if !noNotify && !stopped {
+	if !opts.noNotify && !stopped {
 		notifyRun(ctx, env.notifier, o.spec, name, rec, o.res.Digest.Attention, errOut)
 	}
 
@@ -168,18 +173,13 @@ type outcome struct {
 // and runs the routine. Without an API key the routine runs without a model
 // (ADR-0008). Config problems are usage errors (exit code 2), as for the
 // other commands. A scheduled run first waits for GitHub.
-func (a *app) execRoutine(ctx context.Context, env routineEnv, name string, previous *runs.Record, scheduled bool, errOut io.Writer) (o outcome) {
+func (a *app) execRoutine(ctx context.Context, env routineEnv, name string, previous *runs.Record, opts runOptions, errOut io.Writer) (o outcome) {
 	cfg, err := a.loadConfig()
 	if err != nil {
 		o.err = usageError(err)
 		return o
 	}
-	dir, err := routine.DefaultDir()
-	if err != nil {
-		o.err = err
-		return o
-	}
-	spec, err := loadSpec(dir, name)
+	spec, err := findSpec(name, opts.bundled)
 	if err != nil {
 		o.err = err
 		return o
@@ -191,13 +191,13 @@ func (a *app) execRoutine(ctx context.Context, env routineEnv, name string, prev
 		o.err = err
 		return o
 	}
-	if scheduled {
+	if opts.scheduled {
 		waitForGitHub(ctx, env.github(cfg), env.wait, env.poll, errOut)
 	}
-	opts := routine.RunOptions{Deps: routine.Deps{Clock: env.now, Previous: previous}}
+	ropts := routine.RunOptions{Deps: routine.Deps{Clock: env.now, Previous: previous}}
 	var m model.LLM
 	if cred, err := a.resolveCredential(ctx); err != nil {
-		o.noKey, opts.NoModel = true, err.Error()
+		o.noKey, ropts.NoModel = true, err.Error()
 	} else {
 		// --model beats the spec, which beats the config file.
 		o.model = cfg.Model
@@ -217,7 +217,7 @@ func (a *app) execRoutine(ctx context.Context, env routineEnv, name string, prev
 	}
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
-	o.res, o.err = routine.Run(ctx, spec, reg, m, opts)
+	o.res, o.err = routine.Run(ctx, spec, reg, m, ropts)
 	return o
 }
 
@@ -282,6 +282,9 @@ func notifyRun(ctx context.Context, n notify.Notifier, spec *routine.Spec, name 
 	case rec.Fallback != "":
 		msg.Body += " · signals only, no model"
 	}
+	// A notification posted by osascript cannot be clicked, so it ends with
+	// the command that shows the details.
+	msg.Body += " → gofer routine show " + name
 	if err := n.Notify(ctx, msg); err != nil {
 		fmt.Fprintf(errOut, "gofer: warning: %v\n", err)
 	}
