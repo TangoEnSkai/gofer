@@ -27,10 +27,10 @@ but still eat your day. Its first errand checks every pull request you have open
 on GitHub and tells you which ones need you.
 
 <p align="center">
-  <img src="docs/assets/demo.svg" alt="A macOS notification says 2 PRs need action. In the terminal, gofer routine show pr-digest lists five pull requests in four groups: needs action, stale risk, ready to merge, and waiting on maintainer." width="100%">
+  <img src="docs/assets/demo.svg" alt="A macOS notification says 2 PRs need action. In the terminal, gofer routine show pr-digest lists eight pull requests in five groups: needs action, may need a reply, stale risk, ready to merge, and waiting on maintainer." width="100%">
 </p>
 
-<p align="center"><sub>Real output of <code>gofer</code> for five made-up pull requests. The colours are added here to show the groups.</sub></p>
+<p align="center"><sub>Real output of <code>gofer</code> for eight made-up pull requests. Only the tinted boxes are added.</sub></p>
 
 - 🌅 **Ready before you are.** launchd runs it every weekday at 09:00. No server, no open terminal.
 - 🔑 **Works without an API key.** Fixed rules sort your pull requests. Add a Gemini key and a model reads the comments too.
@@ -50,58 +50,93 @@ You need macOS, [Go](https://go.dev/dl/) 1.21 or newer, and the
 
 ```sh
 go install github.com/TangoEnSkai/gofer/cmd/gofer@latest
-export PATH="$PATH:$(go env GOPATH)/bin"   # add this line to ~/.zshrc to keep it
+export PATH="$PATH:$(go env GOPATH)/bin"
 ```
 
-**2. Choose what it must not look at.** The digest covers every repository that
-your GitHub account can see. To leave out an employer's, for example, create
-`~/.config/gofer/config.toml` before the first run:
+Add the second line to `~/.zshrc` to keep it.
 
-```toml
-exclude_owners = ["example-corp"]
-```
-
-**3. Check the setup:**
+**2. Let it lead you to a first digest:**
 
 ```sh
+gofer init
+```
+
+It asks which organisations gofer must **never** query, such as your employer's,
+before it reads any repository. Then it shows your digest and offers to run it at
+09:00 on weekdays. If your Mac is asleep at that time, it runs when the Mac wakes
+up.
+
+<details>
+<summary>Without questions, for a script or a dotfiles repository</summary>
+
+```sh
+mkdir -p ~/.config/gofer
+echo 'exclude_owners = ["example-corp"]' > ~/.config/gofer/config.toml
+gofer routine run pr-digest --bundled
+gofer routine add pr-digest --from-bundled
 gofer doctor
 ```
 
-It ends with `no Gemini API key found` until you add one. The digest does not
-need a key.
+`run --bundled` tries the digest without installing anything, `add` schedules it,
+and `doctor` checks the setup.
 
-**4. Schedule the digest, and run it once now:**
+</details>
 
-```sh
-gofer routine add pr-digest --from-bundled
-gofer routine run pr-digest
-```
-
-From now on it runs at 09:00 on weekdays. If your Mac is asleep at that time, it
-runs when the Mac wakes up.
-`gofer routine remove pr-digest` stops it.
+`gofer routine remove pr-digest` stops it. After an upgrade, `gofer doctor` says
+whether anything has to be updated.
 
 ## 📬 Reading the digest
 
 | | Group | What puts a pull request there | What to do |
 |:-:|---|---|---|
-| 🔴 | **Needs action** | CI is failing, changes were requested, or it has conflicts | Fix it today |
+| 🔴 | **Needs action** | CI is failing or was cancelled, changes were requested, or it has conflicts | Fix it today |
+| 🟡 | **May need a reply** | Someone else spoke last (only without a model, which reads the comments itself) | Check whether they asked you something |
 | 🟠 | **Stale risk** | A stale label, or no activity for 14 days | Comment, ping, or close it |
 | 🟢 | **Ready to merge** | Approved, and no check is failing | Merge it, or ask a maintainer to |
-| 🔵 | **Waiting on maintainer** | You have done your part | Nothing, unless someone else spoke last |
+| 🔵 | **Waiting on maintainer** | You have done your part | Nothing |
 | ⚪ | **FYI** | Drafts, and anything that could not be checked | Have a look when you have time |
 
-You get a notification when something needs action, may go stale, or failed.
+It also marks what is `new` since the last digest, and says once when a pull
+request was merged or closed. You get a notification when something needs action,
+may need a reply, newly risks going stale, or failed.
 
-```sh
-gofer routine show pr-digest    # the latest digest
-gofer routine logs pr-digest    # recent runs: status, time, model calls, tokens
-gofer routine list              # schedule, launchd state, last run
-```
+| Command | |
+|---|---|
+| `gofer routine show pr-digest` | The latest digest, in colour and with links |
+| `gofer routine open pr-digest` | Opens everything under "Needs action" in the browser |
+| `gofer routine mute pr-digest octo-org/widgets#42` | Hides one pull request until something happens |
+| `gofer routine logs pr-digest` | Recent runs. Pass a run ID to `show` to read an older digest |
+| `gofer routine stats pr-digest` | Whether every scheduled run was delivered |
+| `gofer routine list` | Every routine with its schedule, launchd state and last run |
+
+A muted pull request comes back after 14 days, or as soon as someone else
+comments or its CI starts to fail. Nothing changes on GitHub.
 
 To change the time, the 14 days, or when you are notified, edit
 `~/.config/gofer/routines/pr-digest.yaml` and run `gofer routine add pr-digest`
 again.
+
+### Friday review
+
+```sh
+gofer routine run weekly-review --bundled
+gofer routine add weekly-review --from-bundled
+```
+
+The first command tries it, the second one schedules it for Fridays at 17:00. It
+lists what was merged, opened and closed in the last seven days, and how long
+merging took. Give it targets, such as 10 merged pull requests in one repository
+since a date, and it counts them for you.
+
+### For scripts and other agents
+
+`run`, `show`, `logs`, `list` and `doctor` take `--output json`. The format has a
+version and is [documented](docs/specs/json-output.md).
+
+```sh
+gofer routine show pr-digest --output json |
+  jq -r '.run.items[]? | select(.category == "needs_action") | .url'
+```
 
 ## 🧭 How it works
 
@@ -120,6 +155,8 @@ and [ADR-0008](docs/decisions/0008-signals-only-digest.md).
 | | Feature | Status |
 |:-:|---|---|
 | 📬 | Scheduled digest of your open pull requests | ✅ Works, with or without a key |
+| 📅 | Weekly review of what was merged, opened and closed | ✅ Works, with or without a key |
+| 🧩 | JSON output of routines and `gofer doctor` | ✅ Works |
 | 💬 | Interactive chat with file, search, GitHub, edit and `bash` tools; it asks before every edit and command | 🧪 Built, not yet tested with live Gemini |
 | 🤖 | One-shot prompts for scripts: `gofer -p "..."`, with text or JSON output | 🧪 Built, not yet tested with live Gemini |
 | 💾 | Saved sessions: `--continue` and `--resume <id>` | 🧪 Built, not yet tested with live Gemini |
@@ -134,10 +171,11 @@ the jobs that are too small for it. Dates and goals are in the
 With an API key, you can also ask it things directly:
 
 ```sh
-gofer                                                      # chat
-gofer -p "summarize my open PRs"                           # one answer
-git diff | gofer -p "write a commit message for this diff" # with input
+gofer -p "summarize my open PRs"
+git diff | gofer -p "write a commit message for this diff"
 ```
+
+Without `-p`, `gofer` starts a chat.
 
 ## 🔧 Configuration
 
@@ -149,9 +187,12 @@ macOS Keychain. The Keychain is recommended because scheduled routines run under
 launchd, which does not load your shell profile:
 
 ```sh
-security add-generic-password -s gofer -a gemini -w   # prompts for the key
-gofer doctor                                          # shows where the key was found, never the key
+security add-generic-password -s gofer -a gemini -w
+gofer doctor
 ```
+
+The first command asks for the key. The second one shows where gofer found it,
+and never the key itself.
 
 ### Config file
 
@@ -198,9 +239,11 @@ the `bash` tool: read each one before you confirm it, and remember that
 
 > [!WARNING]
 > With an API key, a digest sends the titles, labels, descriptions and latest
-> comments of your open pull requests to Gemini. The free tier may use them to
-> improve Google products. Leave out confidential repositories with
-> `exclude_owners`, or use gofer without a key: then nothing is sent to a model.
+> comments of your open pull requests in **public** repositories to Gemini. The
+> free tier may use them to improve Google products. Private repositories stay on
+> your Mac unless you set `send_private: true` in the routine's spec
+> ([ADR-0010](docs/decisions/0010-private-repositories-stay-local.md)). Without a
+> key, nothing is sent to a model.
 
 ## 📚 More
 
