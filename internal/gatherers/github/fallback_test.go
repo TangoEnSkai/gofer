@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/TangoEnSkai/gofer/internal/routine"
+	"github.com/TangoEnSkai/gofer/internal/tools/gh"
 )
 
 func TestFallbackDigest(t *testing.T) {
@@ -139,5 +140,25 @@ func TestSignalsHeadline(t *testing.T) {
 		if got := signalsHeadline(groups); got != want {
 			t.Errorf("signalsHeadline = %q, want %q", got, want)
 		}
+	}
+}
+
+// Every open pull request in the run record has the signals it was sorted by.
+func TestItemsHaveSignals(t *testing.T) {
+	r := &run{client: gh.New(nil), muted: []prInfo{{URL: "m", CI: "failing"}}}
+	d := routine.Digest{Counts: map[string]int{}}
+	groups := map[string][]entry{}
+	for _, cat := range sections {
+		groups[cat] = []entry{{pr: prInfo{URL: cat, CI: "passing"}}}
+	}
+	r.finish(&d, groups, nil)
+	for _, it := range d.Items {
+		open := it.Category != merged && it.Category != closed && it.Category != watched
+		if (it.Signals != nil) != open {
+			t.Errorf("%s: signals = %v", it.Category, it.Signals)
+		}
+	}
+	if len(d.Items) != len(sections)+1 {
+		t.Errorf("%d items, want %d", len(d.Items), len(sections)+1)
 	}
 }

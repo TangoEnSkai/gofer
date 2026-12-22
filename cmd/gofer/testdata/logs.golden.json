@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "routine": "pr-digest",
+  "runs": [
+    {
+      "routine": "pr-digest",
+      "id": "20260927T090000Z",
+      "started_at": "2026-09-27T09:00:00Z",
+      "finished_at": "2026-09-27T09:00:16Z",
+      "trigger": "schedule",
+      "status": "partial",
+      "model_calls": 0,
+      "fallback": "no Gemini API key found",
+      "tokens": {
+        "prompt": 0,
+        "candidates": 0,
+        "total": 0
+      },
+      "counts": {
+        "needs_action": 1,
+        "waiting_on_maintainer": 1
+      },
+      "headline": "1 PR needs action: octo/a#1",
+      "items": [
+        {
+          "url": "https://github.com/octo/a/pull/1",
+          "repo": "octo/a",
+          "number": 1,
+          "title": "t",
+          "category": "needs_action",
+          "reason": "CI is failing; changes were requested.",
+          "next_action": "Fix the failing checks; address the review.",
+          "signals": {
+            "ci": "failing",
+            "review": "changes_requested",
+            "mergeable": "mergeable",
+            "merge_state": "blocked",
+            "draft": false,
+            "days_since_activity": 1,
+            "inactive": false,
+            "stale_label": false,
+            "last_comment_by_me": false
+          }
+        },
+        {
+          "url": "https://github.com/octo/b/pull/2",
+          "repo": "octo/b",
+          "number": 2,
+          "title": "t",
+          "category": "waiting_on_maintainer",
+          "reason": "Waiting for a review or an answer.",
+          "signals": {
+            "ci": "passing",
+            "review": "review_required",
+            "mergeable": "mergeable",
+            "merge_state": "blocked",
+            "draft": false,
+            "days_since_activity": 1,
+            "inactive": false,
+            "stale_label": false,
+            "last_comment_by_me": false
+          }
+        }
+      ],
+      "gofer_version": "0.1.0"
+    }
+  ]
+}

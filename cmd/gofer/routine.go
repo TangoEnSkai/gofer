@@ -20,6 +20,7 @@ import (
 	"github.com/TangoEnSkai/gofer/internal/gatherers/github"
 	"github.com/TangoEnSkai/gofer/internal/launchd"
 	"github.com/TangoEnSkai/gofer/internal/notify"
+	"github.com/TangoEnSkai/gofer/internal/result"
 	"github.com/TangoEnSkai/gofer/internal/routine"
 	"github.com/TangoEnSkai/gofer/internal/runs"
 	"github.com/TangoEnSkai/gofer/internal/tools/gh"
@@ -365,17 +366,20 @@ func findSpec(name string, bundled bool) (routine.Spec, error) {
 }
 
 func newRoutineListCmd() *cobra.Command {
-	return &cobra.Command{
+	var out format
+	cmd := &cobra.Command{
 		Use:   "list",
 		Short: "List routines with their launchd state and last run",
 		Args:  noArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return routineList(cmd)
+			return routineList(cmd, out)
 		},
 	}
+	addOutputFlag(cmd, &out)
+	return cmd
 }
 
-func routineList(cmd *cobra.Command) error {
+func routineList(cmd *cobra.Command, format format) error {
 	ctx, out := cmd.Context(), cmd.OutOrStdout()
 	env := routineEnvFrom(ctx)
 	dir, err := routine.DefaultDir()
@@ -386,6 +390,16 @@ func routineList(cmd *cobra.Command) error {
 	store, err := env.store()
 	if err != nil {
 		return err
+	}
+	if format.json() {
+		res := result.Routines{Header: result.NewHeader(), Routines: []result.Routine{}}
+		for _, s := range specs {
+			res.Routines = append(res.Routines, routineResult(ctx, env.launchd, store, s))
+		}
+		if loadErr != nil {
+			res.Error = loadErr.Error()
+		}
+		return errors.Join(loadErr, result.Write(out, res))
 	}
 	if len(specs) == 0 {
 		fmt.Fprintf(out, "no routines in %s\nadd one with: gofer routine add <name> --from-bundled (bundled: %s)\n", dir, strings.Join(bundledNames(), ", "))
@@ -400,6 +414,22 @@ func routineList(cmd *cobra.Command) error {
 		return err
 	}
 	return loadErr
+}
+
+func routineResult(ctx context.Context, m launchd.Manager, store runs.Store, s routine.Spec) result.Routine {
+	out := result.Routine{Name: s.Name, Description: s.Description, Schedule: s.Schedule, Notify: string(s.Notify)}
+	if st, err := m.Status(ctx, s.Name); err != nil {
+		out.Launchd.Error = err.Error()
+	} else {
+		out.Launchd = result.Launchd{Installed: st.Installed, Loaded: st.Loaded, LastExitCode: st.LastExitCode}
+	}
+	switch recs, err := store.List(s.Name, 1); {
+	case err != nil:
+		out.LastRunError = err.Error()
+	case len(recs) > 0:
+		out.LastRun = &result.LastRun{ID: recs[0].ID, StartedAt: recs[0].StartedAt, Status: recs[0].Status}
+	}
+	return out
 }
 
 // launchdState describes a routine's agent in a few words.
@@ -477,6 +507,7 @@ func routineRemove(cmd *cobra.Command, name string, purge bool) error {
 
 func newRoutineLogsCmd() *cobra.Command {
 	var n int
+	var out format
 	cmd := &cobra.Command{
 		Use:   "logs <name>",
 		Short: "Show a routine's recent runs",
@@ -484,14 +515,15 @@ func newRoutineLogsCmd() *cobra.Command {
 			"is in UTC; pass it to `gofer routine show` to read that run's digest.",
 		Args: oneName,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return routineLogs(cmd, args[0], n)
+			return routineLogs(cmd, args[0], n, out)
 		},
 	}
 	cmd.Flags().IntVarP(&n, "number", "n", 5, "number of runs to show; 0 shows all")
+	addOutputFlag(cmd, &out)
 	return cmd
 }
 
-func routineLogs(cmd *cobra.Command, name string, n int) error {
+func routineLogs(cmd *cobra.Command, name string, n int, format format) error {
 	out := cmd.OutOrStdout()
 	if n < 0 {
 		return usageError(fmt.Errorf("-n must not be negative, got %d", n))
@@ -503,6 +535,12 @@ func routineLogs(cmd *cobra.Command, name string, n int) error {
 	recs, err := store.List(name, n)
 	if err != nil {
 		return err
+	}
+	if format.json() {
+		if recs == nil {
+			recs = []runs.Record{}
+		}
+		return result.Write(out, result.Runs{Header: result.NewHeader(), Routine: name, Runs: recs})
 	}
 	if len(recs) == 0 {
 		fmt.Fprintf(out, "no runs recorded for %s\n", name)
@@ -528,7 +566,8 @@ func routineLogs(cmd *cobra.Command, name string, n int) error {
 }
 
 func newRoutineShowCmd(a *app) *cobra.Command {
-	return &cobra.Command{
+	var out format
+	cmd := &cobra.Command{
 		Use:   "show <name> [run-id]",
 		Short: "Print a routine's latest digest, or an older one",
 		Long: "Show prints the digest of a routine's newest run. With a run ID, which `gofer\n" +
@@ -547,13 +586,15 @@ func newRoutineShowCmd(a *app) *cobra.Command {
 			if len(args) == 2 {
 				id = args[1]
 			}
-			_, digest, err := savedRun(cmd.Context(), args[0], id)
+			rec, digest, err := savedRun(cmd.Context(), args[0], id)
 			if err != nil {
 				return err
 			}
-			return a.printDigest(cmd.OutOrStdout(), digest)
+			return a.printRun(cmd.OutOrStdout(), out, rec, digest)
 		},
 	}
+	addOutputFlag(cmd, &out)
+	return cmd
 }
 
 // savedRun returns the routine's run with the given ID, or its newest run when
