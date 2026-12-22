@@ -138,6 +138,7 @@ type App struct {
 	CompactionInterval int
 
 	version  string
+	denied   func(path string) bool // deny_dirs, for paths inside Workdir
 	model    model.LLM
 	newModel func(ctx context.Context, name string) (model.LLM, error)
 }
@@ -170,6 +171,12 @@ func Build(ctx context.Context, cfg config.Config, mode Mode, opts BuildOptions)
 		return nil, err
 	}
 
+	// A denied directory may also lie inside the workdir.
+	denied, err := cfg.DenyFunc()
+	if err != nil {
+		return nil, fmt.Errorf("check deny_dirs: %w", err)
+	}
+
 	resolve := opts.ResolveCredential
 	if resolve == nil {
 		resolve = credentials.Resolve
@@ -192,7 +199,7 @@ func Build(ctx context.Context, cfg config.Config, mode Mode, opts BuildOptions)
 		ghc = gh.New(nil)
 	}
 	ghc = ghc.Excluding(cfg.ExcludeOwners...)
-	tools, err := buildTools(dir, mode, opts.AllowWrites, ghc)
+	tools, err := buildTools(dir, mode, opts.AllowWrites, denied, ghc)
 	if err != nil {
 		return nil, err
 	}
@@ -206,6 +213,7 @@ func Build(ctx context.Context, cfg config.Config, mode Mode, opts BuildOptions)
 		Tools:    tools,
 		Sessions: svc,
 		version:  opts.Version,
+		denied:   denied,
 		// The closure keeps the key out of App's fields and printed values.
 		newModel: func(ctx context.Context, name string) (model.LLM, error) {
 			m, err := newModel(ctx, name, cred.Key)
@@ -227,21 +235,21 @@ func Build(ctx context.Context, cfg config.Config, mode Mode, opts BuildOptions)
 // buildTools returns the tools of mode's profile. Tools that need a human
 // confirm each call only in interactive mode; other modes either do not
 // register them or opted out with --allow-writes.
-func buildTools(root string, mode Mode, allowWrites bool, ghc *gh.Client) ([]tool.Tool, error) {
+func buildTools(root string, mode Mode, allowWrites bool, denied func(string) bool, ghc *gh.Client) ([]tool.Tool, error) {
 	var tools []tool.Tool
 	if writable(mode, allowWrites) {
 		confirm := mode == Interactive
-		files, err := fs.Tools(root, fs.Options{ConfirmWrites: confirm})
+		files, err := fs.Tools(root, fs.Options{ConfirmWrites: confirm, Denied: denied})
 		if err != nil {
 			return nil, err
 		}
-		bash, err := shell.New(root, shell.Options{SkipConfirmation: !confirm})
+		bash, err := shell.New(root, shell.Options{SkipConfirmation: !confirm, HideEnv: credentials.EnvVars})
 		if err != nil {
 			return nil, err
 		}
 		tools = append(files, bash)
 	} else {
-		files, err := fs.ReadOnlyTools(root)
+		files, err := fs.ReadOnlyTools(root, fs.Options{Denied: denied})
 		if err != nil {
 			return nil, err
 		}
@@ -275,7 +283,7 @@ func (a *App) SetModel(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	ag, err := agent.New(agent.Options{Model: m, Tools: a.Tools, Workdir: a.Workdir})
+	ag, err := agent.New(agent.Options{Model: m, Tools: a.Tools, Workdir: a.Workdir, Denied: a.denied})
 	if err != nil {
 		return err
 	}

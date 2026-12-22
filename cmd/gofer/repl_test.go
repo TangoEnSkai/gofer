@@ -61,6 +61,22 @@ func TestREPLChat(t *testing.T) {
 	}
 }
 
+// Model text may repeat what it read, so it must not control the terminal in
+// either mode.
+func TestModelTextIsSafeToPrint(t *testing.T) {
+	reply := llmtest.Text("ok\x1b[2J\x1b]0;owned\x07\n")
+	const want = `ok\x1b[2J\x1b]0;owned\x07` + "\n"
+
+	a, _ := replApp(t, llmtest.New(reply), "hello\n")
+	if stdout, _ := runREPL(t, a); !strings.Contains(stdout, want) || strings.Contains(stdout, "\x1b") {
+		t.Errorf("REPL stdout = %q, want %q", stdout, want)
+	}
+	inTempDir(t)
+	if stdout, _, _ := execute(t, withModel(testApp(t), llmtest.New(reply)), "-p", "hello"); stdout != want {
+		t.Errorf("headless stdout = %q, want %q", stdout, want)
+	}
+}
+
 // touchScript asks to run touch ran.txt, then says done.
 func touchScript() *llmtest.Scripted {
 	return llmtest.New(

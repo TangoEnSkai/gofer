@@ -11,6 +11,7 @@ import (
 
 	"google.golang.org/genai"
 
+	"github.com/TangoEnSkai/gofer/internal/termtext"
 	"github.com/TangoEnSkai/gofer/internal/tools/shell"
 )
 
@@ -18,7 +19,8 @@ import (
 const maxCallLine = 120
 
 // callLine renders a tool call on one line, as name(key=value, ...), with
-// values as JSON and the whole line cut to maxCallLine runes.
+// values as JSON and the whole line cut to maxCallLine runes. The arguments
+// come from the model, so they are cleaned for the terminal.
 func callLine(fc *genai.FunctionCall) string {
 	var b strings.Builder
 	b.WriteString(fc.Name)
@@ -30,7 +32,7 @@ func callLine(fc *genai.FunctionCall) string {
 		fmt.Fprintf(&b, "%s=%s", k, jsonText(fc.Args[k]))
 	}
 	b.WriteByte(')')
-	s := b.String()
+	s := termtext.Clean(b.String())
 	if utf8.RuneCountInString(s) <= maxCallLine {
 		return s
 	}
@@ -40,7 +42,8 @@ func callLine(fc *genai.FunctionCall) string {
 
 // describeCall renders a tool call in full for a confirmation prompt: the
 // command for bash, a diff preview for edit_file, the content for
-// write_file, and every remaining argument as key: value.
+// write_file, and every remaining argument as key: value. Control characters
+// are shown as escapes: what the user approves must be what they see.
 func describeCall(fc *genai.FunctionCall) string {
 	args := maps.Clone(fc.Args)
 	take := func(k string) (string, bool) {
@@ -92,7 +95,7 @@ func describeCall(fc *genai.FunctionCall) string {
 		}
 		fmt.Fprintf(&b, "  %s: %s\n", k, jsonText(args[k]))
 	}
-	return strings.TrimSuffix(b.String(), "\n")
+	return termtext.Clean(strings.TrimSuffix(b.String(), "\n"))
 }
 
 // writeLines writes s line by line, the first line after first and the

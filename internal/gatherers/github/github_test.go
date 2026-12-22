@@ -537,3 +537,10 @@ func TestCISignal(t *testing.T) {
 		t.Errorf("ciSignal(nil) = %q", got)
 	}
 }
+
+// Digests are printed in a terminal, and titles are written by other people.
+func TestOneLineIsSafeToPrint(t *testing.T) {
+	if got, want := oneLine(" fix\n\x1b]0;owned\x07  it "), `fix \x1b]0;owned\x07 it`; got != want {
+		t.Errorf("oneLine = %q, want %q", got, want)
+	}
+}

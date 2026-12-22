@@ -54,6 +54,9 @@ type Options struct {
 	// Workdir, when set, is named in the instruction and searched for
 	// project instructions (see LoadProjectInstructions).
 	Workdir string
+	// Denied reports whether a path in Workdir must not be read. Nil denies
+	// nothing.
+	Denied func(path string) bool
 	// ExtraInstruction is appended last, e.g. a routine prompt.
 	ExtraInstruction string
 }
@@ -66,7 +69,7 @@ func New(opts Options) (adkagent.Agent, error) {
 	var project string
 	if opts.Workdir != "" {
 		var err error
-		if project, err = LoadProjectInstructions(opts.Workdir); err != nil {
+		if project, err = LoadProjectInstructions(opts.Workdir, opts.Denied); err != nil {
 			return nil, err
 		}
 	}

@@ -85,6 +85,16 @@ func TestCombinedOutputInOrder(t *testing.T) {
 	}
 }
 
+func TestHideEnv(t *testing.T) {
+	t.Setenv("GOFER_TEST_SECRET", "s3cret")
+	t.Setenv("GOFER_TEST_OTHER", "visible")
+	b := newTestBash(t, Options{HideEnv: []string{"GOFER_TEST_SECRET"}})
+	res := mustRun(t, b, Args{Command: `env; echo "[$GOFER_TEST_SECRET][$GOFER_TEST_OTHER]"`})
+	if strings.Contains(res.Output, "s3cret") || !strings.Contains(res.Output, "[][visible]") {
+		t.Errorf("output = %q; want only the other variable", res.Output)
+	}
+}
+
 func TestStdinIsEmpty(t *testing.T) {
 	t.Parallel()
 	res := mustRun(t, newTestBash(t, Options{Timeout: 5 * time.Second}), Args{Command: "cat; echo eof"})

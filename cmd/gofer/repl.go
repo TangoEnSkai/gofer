@@ -19,6 +19,7 @@ import (
 	"github.com/TangoEnSkai/gofer/internal/agent"
 	goferapp "github.com/TangoEnSkai/gofer/internal/app"
 	"github.com/TangoEnSkai/gofer/internal/config"
+	"github.com/TangoEnSkai/gofer/internal/termtext"
 )
 
 const replHelp = `Type a request and press Enter. Commands:
@@ -304,8 +305,9 @@ func (r *repl) ask(call *genai.FunctionCall) bool {
 	return false
 }
 
+// print writes model text, cleaned for the terminal.
 func (r *repl) print(s string) {
-	fmt.Fprint(r.out, s)
+	fmt.Fprint(r.out, termtext.Clean(s))
 	r.midLine = !strings.HasSuffix(s, "\n")
 }
 

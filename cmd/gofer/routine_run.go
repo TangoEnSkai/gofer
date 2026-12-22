@@ -14,6 +14,7 @@ import (
 	"github.com/TangoEnSkai/gofer/internal/ratelimit"
 	"github.com/TangoEnSkai/gofer/internal/routine"
 	"github.com/TangoEnSkai/gofer/internal/runs"
+	"github.com/TangoEnSkai/gofer/internal/termtext"
 )
 
 // runTimeout bounds one routine run, so a hung gh or model call cannot keep
@@ -219,8 +220,8 @@ func (o outcome) record(name string, started, finished time.Time) runs.Record {
 
 // failureDigest is the digest saved for a failed run.
 func failureDigest(name string, started time.Time, err error) string {
-	return fmt.Sprintf("# %s · run failed · %s\n\n```\n%v\n```\n\nCheck the setup with `gofer doctor`; recent runs: `gofer routine logs %s`.\n",
-		name, started.Local().Format("Mon 2006-01-02 15:04"), err, name)
+	return fmt.Sprintf("# %s · run failed · %s\n\n```\n%s\n```\n\nCheck the setup with `gofer doctor`; recent runs: `gofer routine logs %s`.\n",
+		name, started.Local().Format("Mon 2006-01-02 15:04"), termtext.Clean(err.Error()), name)
 }
 
 // notifyRun posts a notification when the routine's policy asks for one. A
