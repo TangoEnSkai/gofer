@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 758" role="img" aria-labelledby="t d">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 818" role="img" aria-labelledby="t d">
   <title id="t">A gofer digest in the terminal</title>
-  <desc id="d">A macOS notification says that two pull requests need action. Below it, gofer routine show pr-digest prints the digest: two pull requests need action, one may go stale, one is ready to merge, and one waits on a maintainer.</desc>
+  <desc id="d">A macOS notification says that two pull requests need action. Below it, gofer routine show pr-digest prints the digest: two pull requests need action, one may go stale, one is ready to merge, and four wait on a maintainer.</desc>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#4A2480"/><stop offset=".55" stop-color="#D94F86"/><stop offset="1" stop-color="#FFB45E"/></linearGradient>
-    <clipPath id="w"><rect x="20" y="96" width="960" height="642" rx="12"/></clipPath>
+    <clipPath id="w"><rect x="20" y="96" width="960" height="702" rx="12"/></clipPath>
   </defs>
   <style>
     .m{font:14px ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;fill:#E6E9F5;white-space:pre}
@@ -13,47 +13,50 @@
     @keyframes drop{from{transform:translateX(36px)}}
     @media (prefers-reduced-motion:reduce){.hl,.drop{animation:none}}
   </style>
-  <rect width="1000" height="758" rx="18" fill="url(#bg)"/>
+  <rect width="1000" height="818" rx="18" fill="url(#bg)"/>
   <g class="drop">
     <rect x="560" y="14" width="420" height="70" rx="16" fill="#F7F5FB"/>
     <rect x="574" y="28" width="42" height="42" rx="10" fill="#FFB45E"/><path d="M595 36c-7 0-10 5-10 11 0 6-3 8-3 10h26c0-2-3-4-3-10 0-6-3-11-10-11Zm-4 24a4 4 0 0 0 8 0Z" fill="#17123F"/>
-    <g class="s" fill="#1B1240"><text x="628" y="35" font-size="13.5" font-weight="700">gofer · pr-digest</text><text x="628" y="53" font-size="13.5" font-weight="600">2 PRs need action</text><text x="628" y="71" font-size="12.5" fill="#5A5475">2 need action · 1 stale risk · 1 waiting on maintainer · …</text><text x="966" y="35" font-size="12" fill="#5A5475" text-anchor="end">09:00</text></g>
+    <g class="s" fill="#1B1240"><text x="628" y="35" font-size="13.5" font-weight="700">gofer · pr-digest</text><text x="628" y="53" font-size="13.5" font-weight="600">2 PRs need action</text><text x="628" y="71" font-size="12.5" fill="#5A5475">2 need action · 1 stale risk · 4 waiting on maintainer · …</text><text x="966" y="35" font-size="12" fill="#5A5475" text-anchor="end">09:00</text></g>
   </g>
   <text class="s" x="28" y="42" font-size="21" font-weight="700" fill="#fff">Every weekday at 09:00,</text><text class="s" x="28" y="68" font-size="21" font-weight="700" fill="#FFE3B8">your open pull requests, sorted.</text>
-  <rect x="20" y="96" width="960" height="642" rx="12" fill="#14112B"/>
+  <rect x="20" y="96" width="960" height="702" rx="12" fill="#14112B"/>
   <g clip-path="url(#w)"><rect x="20" y="96" width="960" height="32" fill="#221D45"/></g>
   <circle cx="42" cy="112" r="6" fill="#FF5F57"/><circle cx="62" cy="112" r="6" fill="#FEBC2E"/><circle cx="82" cy="112" r="6" fill="#28C840"/>
   <text class="m" x="44" y="152"><tspan fill="#2FD08A">$</tspan> gofer routine show pr-digest</text>
   <g>
-    <text class="m" x="44" y="180" xml:space="preserve"># My open pull requests · Wed 2026-12-23</text>
-    <text class="m" x="44" y="220" xml:space="preserve">**2 PRs need action**</text>
-    <text class="m" x="44" y="260" xml:space="preserve">&gt; **Signals only: no model was used** (no Gemini API key found). Fixed rules sorted this list and nobody</text>
-    <text class="m" x="44" y="280" xml:space="preserve">read the comments, so a question to you can be missed.</text>
+    <text class="m" x="44" y="180" xml:space="preserve"><tspan font-weight="700">My open pull requests · Wed 2026-12-23</tspan></text>
+    <text class="m" x="44" y="220" xml:space="preserve"><tspan font-weight="700">2 PRs need action</tspan></text>
+    <text class="m" x="44" y="260" xml:space="preserve"><tspan fill="#9C97BD">│ </tspan><tspan font-weight="700">Signals only: no model was used</tspan><tspan fill="#9C97BD"> (no Gemini API key found). Fixed rules sorted this list and nobody</tspan></text>
+    <text class="m" x="44" y="280" xml:space="preserve"><tspan fill="#9C97BD">│ </tspan><tspan fill="#9C97BD">read the comments, so a question to you can be missed.</tspan></text>
   </g>
   <g>
-    <rect class="hl" style="animation-delay:1.45s" x="30" y="303" width="940" height="129" rx="8" fill="#FF5C72" fill-opacity=".13"/><rect x="30" y="303" width="5" height="129" rx="2.5" fill="#FF5C72"/>
-    <text class="m" x="44" y="320" xml:space="preserve">## Needs action (2)</text>
-    <text class="m" x="44" y="360" xml:space="preserve">- [octo-org/widgets#42](https://github.com/octo-org/widgets/pull/42) fix: handle an empty widget list</text>
-    <text class="m" x="44" y="380" xml:space="preserve">  CI is failing; changes were requested. Next: Fix the failing checks; address the review.</text>
-    <text class="m" x="44" y="400" xml:space="preserve">- [octo-org/api#318](https://github.com/octo-org/api/pull/318) feat: paginate the audit log</text>
-    <text class="m" x="44" y="420" xml:space="preserve">  It conflicts with the base branch. Next: Resolve the conflicts.</text>
+    <rect class="hl" style="animation-delay:1.45s" x="30" y="303" width="940" height="149" rx="8" fill="#FF5C72" fill-opacity=".13"/><rect x="30" y="303" width="5" height="149" rx="2.5" fill="#FF5C72"/>
+    <text class="m" x="44" y="320" xml:space="preserve"><tspan fill="#FF5C72" font-weight="700">Needs action (2)</tspan></text>
+    <text class="m" x="44" y="360" xml:space="preserve">• <tspan fill="#6FD9E8">octo-org/widgets#42</tspan> fix: handle an empty widget list</text>
+    <text class="m" x="44" y="380" xml:space="preserve">  CI is failing; changes were requested. Last comment by alice on 2026-12-21. Next: Fix the failing</text>
+    <text class="m" x="44" y="400" xml:space="preserve">  checks; address the review.</text>
+    <text class="m" x="44" y="420" xml:space="preserve">• <tspan fill="#6FD9E8">octo-org/api#318</tspan> feat: paginate the audit log</text>
+    <text class="m" x="44" y="440" xml:space="preserve">  It conflicts with the base branch. Next: Resolve the conflicts.</text>
   </g>
   <g>
-    <rect class="hl" style="animation-delay:1.90s" x="30" y="443" width="940" height="89" rx="8" fill="#FFB020" fill-opacity=".13"/><rect x="30" y="443" width="5" height="89" rx="2.5" fill="#FFB020"/>
-    <text class="m" x="44" y="460" xml:space="preserve">## Stale risk (1)</text>
-    <text class="m" x="44" y="500" xml:space="preserve">- [acme/toolbox#77](https://github.com/acme/toolbox/pull/77) perf: cache parsed configs</text>
-    <text class="m" x="44" y="520" xml:space="preserve">  It has a stale label; no activity for 20 days. Next: Comment or push to keep it open.</text>
+    <rect class="hl" style="animation-delay:1.90s" x="30" y="463" width="940" height="89" rx="8" fill="#FFB020" fill-opacity=".13"/><rect x="30" y="463" width="5" height="89" rx="2.5" fill="#FFB020"/>
+    <text class="m" x="44" y="480" xml:space="preserve"><tspan fill="#FFB020" font-weight="700">Stale risk (1)</tspan></text>
+    <text class="m" x="44" y="520" xml:space="preserve">• <tspan fill="#6FD9E8">acme/toolbox#77</tspan> perf: cache parsed configs</text>
+    <text class="m" x="44" y="540" xml:space="preserve">  It has a stale label; no activity for 20 days. Next: Comment or push to keep it open.</text>
   </g>
   <g>
-    <rect class="hl" style="animation-delay:2.35s" x="30" y="543" width="940" height="89" rx="8" fill="#2FD08A" fill-opacity=".13"/><rect x="30" y="543" width="5" height="89" rx="2.5" fill="#2FD08A"/>
-    <text class="m" x="44" y="560" xml:space="preserve">## Ready to merge (1)</text>
-    <text class="m" x="44" y="600" xml:space="preserve">- [acme/cli#105](https://github.com/acme/cli/pull/105) docs: clarify the deploy flags</text>
-    <text class="m" x="44" y="620" xml:space="preserve">  Approved, and no check is failing. Next: Merge it, or ask a maintainer to.</text>
+    <rect class="hl" style="animation-delay:2.35s" x="30" y="563" width="940" height="89" rx="8" fill="#2FD08A" fill-opacity=".13"/><rect x="30" y="563" width="5" height="89" rx="2.5" fill="#2FD08A"/>
+    <text class="m" x="44" y="580" xml:space="preserve"><tspan fill="#2FD08A" font-weight="700">Ready to merge (1)</tspan></text>
+    <text class="m" x="44" y="620" xml:space="preserve">• <tspan fill="#6FD9E8">acme/cli#105</tspan> docs: clarify the deploy flags</text>
+    <text class="m" x="44" y="640" xml:space="preserve">  Approved, and no check is failing. Next: Merge it, or ask a maintainer to.</text>
   </g>
   <g>
-    <rect class="hl" style="animation-delay:2.80s" x="30" y="643" width="940" height="91" rx="8" fill="#5AA2FF" fill-opacity=".13"/><rect x="30" y="643" width="5" height="91" rx="2.5" fill="#5AA2FF"/>
-    <text class="m" x="44" y="660" xml:space="preserve">## Waiting on maintainer (1)</text>
-    <text class="m" x="44" y="700" xml:space="preserve">- [hooli/sdk#1204](https://github.com/hooli/sdk/pull/1204) fix: retry on HTTP 502</text>
-    <text class="m" x="44" y="720" xml:space="preserve">  Last comment by bob on 2026-12-20. Next: Check whether it needs a reply.</text>
+    <rect class="hl" style="animation-delay:2.80s" x="30" y="663" width="940" height="131" rx="8" fill="#5AA2FF" fill-opacity=".13"/><rect x="30" y="663" width="5" height="131" rx="2.5" fill="#5AA2FF"/>
+    <text class="m" x="44" y="680" xml:space="preserve"><tspan fill="#5AA2FF" font-weight="700">Waiting on maintainer (4)</tspan></text>
+    <text class="m" x="44" y="720" xml:space="preserve">• hooli/sdk: <tspan fill="#6FD9E8">#1188</tspan> <tspan fill="#6FD9E8">#1190</tspan></text>
+    <text class="m" x="44" y="740" xml:space="preserve">• hooli/docs: <tspan fill="#6FD9E8">#61</tspan></text>
+    <text class="m" x="44" y="760" xml:space="preserve">• <tspan fill="#6FD9E8">hooli/sdk#1204</tspan> fix: retry on HTTP 502</text>
+    <text class="m" x="44" y="780" xml:space="preserve">  Last comment by bob on 2026-12-20. Next: Check whether it needs a reply.</text>
   </g>
 </svg>
