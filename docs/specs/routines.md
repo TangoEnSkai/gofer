@@ -180,6 +180,22 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
     updates it. The binary path, `--config` and XDG directories an agent was
     installed with are taken as intended.
 
+### First run (#71)
+
+- `gofer routine run <name> --bundled` runs the spec shipped with gofer. It
+  writes no spec and schedules nothing; the run is recorded like any other.
+- `gofer init` leads a new user from no setup to a scheduled digest:
+  1. It checks `gh`, lists the organisations of the account
+     (`gh api user/orgs`, which returns names and no repositories), and asks
+     which owners to exclude. The answer goes into `exclude_owners` before any
+     pull request is queried. Comments and other settings in an existing config
+     file are kept; a file that cannot be changed with certainty is left alone,
+     and init prints the line to add.
+  2. It runs `pr-digest` once and shows the digest.
+  3. It offers to schedule it. Only a yes installs an agent.
+- Without a terminal, `gofer init` changes nothing, exits with code 2 and prints
+  the three commands that do the same.
+
 ## 6. Run history & notifications (#24)
 
 - Directory: `~/.local/state/gofer/runs/<name>/`
