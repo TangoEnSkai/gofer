@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 380" role="img" aria-labelledby="t d">
+  <title id="t">How a routine runs</title>
+  <desc id="d">launchd starts the routine. Go code gathers pull requests with gh and computes signals. Then Gemini judges them in one call without tools, or fixed rules sort them when there is no API key or the call fails. The result is a digest, a run record and a notification.</desc>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#17123F"/><stop offset="1" stop-color="#3A1C66"/></linearGradient>
+    <linearGradient id="a" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FFB45E"/><stop offset="1" stop-color="#EE6C2B"/></linearGradient>
+    <linearGradient id="b" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7BE3F5"/><stop offset="1" stop-color="#2DB8DC"/></linearGradient>
+    <linearGradient id="c" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C9A5FF"/><stop offset="1" stop-color="#9A66F2"/></linearGradient>
+    <linearGradient id="d1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#7CEBB8"/><stop offset="1" stop-color="#2FC387"/></linearGradient>
+    <linearGradient id="e" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#FF9FB2"/><stop offset="1" stop-color="#F0607A"/></linearGradient>
+    <marker id="h" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 10 5 0 10Z" fill="#CFC6F2"/></marker>
+  </defs>
+  <style>
+    text{font-family:ui-rounded,"SF Pro Rounded","Nunito",system-ui,-apple-system,"Segoe UI",sans-serif;text-anchor:middle}
+    .n{font-size:21px;font-weight:800;fill:#17123F}.p{font-size:14.5px;font-weight:600;fill:#2A2159}
+    .l{fill:none;stroke:#CFC6F2;stroke-width:3;stroke-dasharray:7 7;animation:go 1s linear infinite}
+    .k{font-size:15px;font-weight:600;fill:#D8D0F5}
+    @keyframes go{to{stroke-dashoffset:-14}}
+    @media (prefers-reduced-motion:reduce){.l{animation:none}}
+  </style>
+  <rect width="1000" height="380" rx="18" fill="url(#bg)"/>
+  <g><path class="l" d="M176 180h28" marker-end="url(#h)"/><path class="l" d="M382 180h28" marker-end="url(#h)"/><path class="l" d="M588 158c22 0 18-52 40-52" marker-end="url(#h)"/><path class="l" d="M588 202c22 0 18 52 40 52" marker-end="url(#h)"/><path class="l" d="M796 106c22 0 14 52 34 58" marker-end="url(#h)"/><path class="l" d="M796 254c22 0 14-52 34-58" marker-end="url(#h)"/></g>
+
+  <rect x="28" y="120" width="146" height="120" rx="18" fill="url(#a)"/><text class="n" x="101" y="160">Schedule</text><text class="p" x="101" y="188">launchd</text><text class="p" x="101" y="208">weekdays 09:00</text>
+  <rect x="210" y="120" width="170" height="120" rx="18" fill="url(#b)"/><text class="n" x="295" y="160">Gather</text><text class="p" x="295" y="188">read-only gh queries</text><text class="p" x="295" y="208">4 at a time</text>
+  <rect x="416" y="120" width="170" height="120" rx="18" fill="url(#b)"/><text class="n" x="501" y="160">Signals</text><text class="p" x="501" y="188">CI · review · conflicts</text><text class="p" x="501" y="208">stale labels · idle days</text>
+  <rect x="634" y="56" width="160" height="100" rx="18" fill="url(#c)"/><text class="n" x="714" y="92">Judge</text><text class="p" x="714" y="117">Gemini, one call</text><text class="p" x="714" y="137">no tools</text>
+  <rect x="634" y="204" width="160" height="100" rx="18" fill="url(#d1)"/><text class="n" x="714" y="240">Fixed rules</text><text class="p" x="714" y="265">no key, or the</text><text class="p" x="714" y="285">model call failed</text>
+  <rect x="836" y="120" width="136" height="120" rx="18" fill="url(#e)"/><text class="n" x="904" y="160">Digest</text><text class="p" x="904" y="188">Markdown file</text><text class="p" x="904" y="208">+ notification</text>
+
+  <path d="M210 262v10h376v-10" fill="none" stroke="#7BE3F5" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <text class="k" x="398" y="298">Plain Go code: testable without a model</text>
+  <text class="k" x="500" y="350" style="fill:#FFE3B8">Nothing in a routine can write to GitHub or run a shell command.</text>
+</svg>
