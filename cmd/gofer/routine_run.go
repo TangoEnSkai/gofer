@@ -5,6 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -22,7 +26,7 @@ import (
 const runTimeout = 15 * time.Minute
 
 func newRoutineRunCmd(a *app) *cobra.Command {
-	var dryRun, noNotify bool
+	var dryRun, noNotify, scheduled bool
 	cmd := &cobra.Command{
 		Use:   "run <name>",
 		Short: "Run a routine once",
@@ -38,11 +42,12 @@ func newRoutineRunCmd(a *app) *cobra.Command {
 			if dryRun {
 				return a.routineDryRun(cmd, args[0])
 			}
-			return a.routineRun(cmd, args[0], noNotify)
+			return a.routineRun(cmd, args[0], noNotify, scheduled)
 		},
 	}
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "gather and print the judge's instruction and input; no model call")
 	cmd.Flags().BoolVar(&noNotify, "no-notify", false, "do not post a notification")
+	cmd.Flags().BoolVar(&scheduled, "scheduled", false, "the run was started by launchd: wait for the network, and count it in stats")
 	return cmd
 }
 
@@ -81,17 +86,41 @@ func (a *app) routineDryRun(cmd *cobra.Command, name string) error {
 // routineRun runs the named routine once. It always saves a run record and a
 // digest, a short failure digest when the run fails, so that latest.md
 // matches the newest run; then it notifies per the routine's policy.
-func (a *app) routineRun(cmd *cobra.Command, name string, noNotify bool) error {
-	ctx, out, errOut := cmd.Context(), cmd.OutOrStdout(), cmd.ErrOrStderr()
+//
+// A person who mistypes a routine's name only gets the error. A scheduled run
+// without a spec is recorded, because nobody is there to read the error.
+func (a *app) routineRun(cmd *cobra.Command, name string, noNotify, scheduled bool) error {
+	out, errOut := cmd.OutOrStdout(), cmd.ErrOrStderr()
+	// launchd stops a job with SIGTERM, at logout for example, and waits
+	// before it kills it. That is enough time to record the run.
+	ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
 	env := routineEnvFrom(ctx)
+	if !scheduled {
+		dir, err := routine.DefaultDir()
+		if err != nil {
+			return err
+		}
+		if _, err := loadSpec(dir, name); errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
 	store, err := env.store()
 	if err != nil {
 		return err
 	}
 
 	started, t0 := env.now(), time.Now()
-	o := a.execRoutine(ctx, env, name)
+	o := a.execRoutine(ctx, env, name, scheduled, errOut)
+	stopped := ctx.Err() != nil && o.err != nil
+	if stopped {
+		o.err = fmt.Errorf("the run was stopped (%w): %w", context.Cause(ctx), o.err)
+	}
 	rec := o.record(name, started, started.Add(time.Since(t0)))
+	rec.Trigger = runs.TriggerManual
+	if scheduled {
+		rec.Trigger = runs.TriggerSchedule
+	}
 	digest := o.res.Digest.Markdown
 	if o.err != nil {
 		digest = failureDigest(name, started, o.err)
@@ -103,7 +132,8 @@ func (a *app) routineRun(cmd *cobra.Command, name string, noNotify bool) error {
 			fmt.Fprintf(errOut, "gofer: warning: prune run history: %v\n", err)
 		}
 	}
-	if !noNotify {
+	// Whoever stopped the run knows about it, or is logging out.
+	if !noNotify && !stopped {
 		notifyRun(ctx, env.notifier, o.spec, name, rec, errOut)
 	}
 
@@ -133,8 +163,8 @@ type outcome struct {
 // execRoutine loads the config and spec, builds the rate-limited judge model,
 // and runs the routine. Without an API key the routine runs without a model
 // (ADR-0008). Config problems are usage errors (exit code 2), as for the
-// other commands.
-func (a *app) execRoutine(ctx context.Context, env routineEnv, name string) (o outcome) {
+// other commands. A scheduled run first waits for GitHub.
+func (a *app) execRoutine(ctx context.Context, env routineEnv, name string, scheduled bool, errOut io.Writer) (o outcome) {
 	cfg, err := a.loadConfig()
 	if err != nil {
 		o.err = usageError(err)
@@ -156,6 +186,9 @@ func (a *app) execRoutine(ctx context.Context, env routineEnv, name string) (o o
 	if err != nil {
 		o.err = err
 		return o
+	}
+	if scheduled {
+		waitForGitHub(ctx, env.github(cfg), env.wait, env.poll, errOut)
 	}
 	opts := routine.RunOptions{Deps: routine.Deps{Clock: env.now}}
 	var m model.LLM

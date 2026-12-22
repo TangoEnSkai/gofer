@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -39,6 +40,9 @@ type routineEnv struct {
 	// has no GEMINI_API_KEY; nil means the real Keychain.
 	keychain func(context.Context) (credentials.Credential, error)
 	now      func() time.Time // nil: time.Now
+	// How long and how often a scheduled run tries to reach GitHub; zero
+	// means networkWait and networkPoll.
+	wait, poll time.Duration
 }
 
 // routineEnvKey is the context key under which tests supply a *routineEnv.
@@ -63,6 +67,8 @@ func routineEnvFrom(ctx context.Context) routineEnv {
 	if e.now == nil {
 		e.now = time.Now
 	}
+	e.wait = cmp.Or(e.wait, networkWait)
+	e.poll = cmp.Or(e.poll, networkPoll)
 	return e
 }
 
@@ -78,11 +84,16 @@ func (e routineEnv) store() (runs.Store, error) {
 	return runs.Store{Dir: dir}, nil
 }
 
-// registry returns the registered gatherers. They never query cfg's excluded
+// github returns the GitHub client of a run. It never queries cfg's excluded
 // owners.
+func (e routineEnv) github(cfg config.Config) *gh.Client {
+	return gh.New(e.gh).Excluding(cfg.ExcludeOwners...)
+}
+
+// registry returns the registered gatherers.
 func (e routineEnv) registry(cfg config.Config) (*routine.Registry, error) {
 	var reg routine.Registry
-	if err := reg.Register(github.New(gh.New(e.gh).Excluding(cfg.ExcludeOwners...))); err != nil {
+	if err := reg.Register(github.New(e.github(cfg))); err != nil {
 		return nil, err
 	}
 	return &reg, nil
@@ -101,6 +112,7 @@ func newRoutineCmd(a *app) *cobra.Command {
 			"  gofer routine run pr-digest --dry-run\n" +
 			"  gofer routine show pr-digest",
 		Args: noArgs,
+		RunE: showHelp,
 	}
 	cmd.AddCommand(
 		newRoutineAddCmd(a),
@@ -109,16 +121,29 @@ func newRoutineCmd(a *app) *cobra.Command {
 		newRoutineRunCmd(a),
 		newRoutineLogsCmd(),
 		newRoutineShowCmd(),
+		newRoutineStatsCmd(),
 	)
 	return cmd
 }
 
+// showHelp is the RunE of a command that only groups others. Without one,
+// cobra prints the help and exits with 0 before it checks Args, so a
+// misspelled subcommand in a script or launchd job would look like a success.
+func showHelp(cmd *cobra.Command, _ []string) error { return cmd.Help() }
+
 // noArgs and oneName validate positional arguments as usage errors.
 func noArgs(cmd *cobra.Command, args []string) error {
-	if len(args) > 0 {
-		return usageError(fmt.Errorf("unknown command %q for %q", args[0], cmd.CommandPath()))
+	if len(args) == 0 {
+		return nil
 	}
-	return nil
+	hint := ""
+	if cmd.HasSubCommands() {
+		cmd.SuggestionsMinimumDistance = 2
+		if s := cmd.SuggestionsFor(args[0]); len(s) > 0 {
+			hint = "; did you mean " + strings.Join(s, " or ") + "?"
+		}
+	}
+	return usageError(fmt.Errorf("unknown command %q for %q%s", args[0], cmd.CommandPath(), hint))
 }
 
 func oneName(cmd *cobra.Command, args []string) error {
@@ -137,7 +162,7 @@ func newRoutineAddCmd(a *app) *cobra.Command {
 		Use:   "add <name>",
 		Short: "Schedule a routine with launchd",
 		Long: "Add validates <name>.yaml in the routines directory and installs a launchd agent\n" +
-			"that runs `gofer routine run <name>` on its schedule. With --from-bundled it\n" +
+			"that runs `gofer routine run <name> --scheduled` on its schedule. With --from-bundled it\n" +
 			"first copies the spec shipped with gofer. Adding again updates the agent.",
 		Example: "  gofer routine add pr-digest --from-bundled",
 		Args:    oneName,
@@ -241,7 +266,7 @@ func (a *app) jobArgs(name string) []string {
 		}
 		args = append(args, "--config", path)
 	}
-	return append(args, "routine", "run", name)
+	return append(args, "routine", "run", name, "--scheduled")
 }
 
 // xdgEnv passes the XDG base directories gofer resolves paths from, so the
@@ -295,14 +320,15 @@ func bundledNames() []string {
 	return names
 }
 
-// loadSpec loads a spec and, when it does not exist but a bundled one does,
-// says how to add it.
+// loadSpec loads a spec. A name without a spec is a usage error, which says
+// how to add the bundled routine of that name if there is one.
 func loadSpec(dir, name string) (routine.Spec, error) {
 	spec, err := routine.Load(dir, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		if _, berr := fs.Stat(routine.Bundled, "bundled/"+name+".yaml"); berr == nil {
-			return spec, fmt.Errorf("%w; add the bundled routine with: gofer routine add %s --from-bundled", err, name)
+			err = fmt.Errorf("%w; add the bundled routine with: gofer routine add %s --from-bundled", err, name)
 		}
+		return spec, usageError(err)
 	}
 	return spec, err
 }

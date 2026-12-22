@@ -28,6 +28,12 @@ const (
 	StatusPartial = "partial"
 )
 
+// What started a run. Records of older versions do not say.
+const (
+	TriggerSchedule = "schedule" // launchd
+	TriggerManual   = "manual"
+)
+
 // DefaultKeep is the number of runs Prune keeps per routine.
 const DefaultKeep = 60
 
@@ -54,6 +60,7 @@ type Record struct {
 	ID         string    `json:"id"`
 	StartedAt  time.Time `json:"started_at"`
 	FinishedAt time.Time `json:"finished_at"`
+	Trigger    string    `json:"trigger,omitempty"`
 	Status     string    `json:"status"`
 	Model      string    `json:"model,omitempty"`
 	ModelCalls int       `json:"model_calls"`
