@@ -848,7 +848,7 @@ func TestRoutineAddRefusals(t *testing.T) {
 		wantErr string
 		badExe  bool
 	}{
-		"unknown bundled": {args: []string{"nope", "--from-bundled"}, code: exitUsage, wantErr: `no bundled routine "nope" (bundled: pr-digest)`},
+		"unknown bundled": {args: []string{"nope", "--from-bundled"}, code: exitUsage, wantErr: `no bundled routine "nope" (bundled: pr-digest, weekly-review)`},
 		"invalid name":    {args: []string{"Bad_Name"}, code: exitUsage, wantErr: "must match"},
 		"bad schedule":    {spec: `schedule: "0 9 * * MON"`, code: exitFailure, wantErr: "names such as MON"},
 		"bad with":        {spec: "schedule: \"0 9 * * *\"\nwith: {limit: \"50\"}", code: exitFailure, wantErr: "limit must be an integer"},
@@ -912,6 +912,21 @@ func TestRoutineAddKeepsConfigFlag(t *testing.T) {
 	}
 	if want := "<string>--config</string>\n\t\t<string>" + cfg + "</string>\n\t\t<string>routine</string>"; !strings.Contains(string(plist), want) {
 		t.Errorf("plist lacks %q:\n%s", want, plist)
+	}
+}
+
+// Every spec shipped with gofer can be scheduled as it is.
+func TestRoutineAddBundled(t *testing.T) {
+	a := testApp(t)
+	f := newRoutineFakes(t)
+	names := bundledNames()
+	if !slices.Equal(names, []string{"pr-digest", "weekly-review"}) {
+		t.Errorf("bundled = %q", names)
+	}
+	for _, name := range names {
+		if _, stderr, code := executeEnv(t, a, f.env, "routine", "add", name, "--from-bundled"); code != 0 || !f.launchctl.loaded["gui/501/dev.gofer."+name] {
+			t.Errorf("%s: exit code = %d, stderr = %q", name, code, stderr)
+		}
 	}
 }
 

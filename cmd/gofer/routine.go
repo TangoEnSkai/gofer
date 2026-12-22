@@ -40,6 +40,8 @@ type routineEnv struct {
 	// has no GEMINI_API_KEY; nil means the real Keychain.
 	keychain func(context.Context) (credentials.Credential, error)
 	now      func() time.Time // nil: time.Now
+	// browse opens web pages; nil means the default browser.
+	browse func(ctx context.Context, urls ...string) error
 	// How long and how often a scheduled run tries to reach GitHub; zero
 	// means networkWait and networkPoll.
 	wait, poll time.Duration
@@ -67,6 +69,9 @@ func routineEnvFrom(ctx context.Context) routineEnv {
 	if e.now == nil {
 		e.now = time.Now
 	}
+	if e.browse == nil {
+		e.browse = browse
+	}
 	e.wait = cmp.Or(e.wait, networkWait)
 	e.poll = cmp.Or(e.poll, networkPoll)
 	return e
@@ -93,8 +98,11 @@ func (e routineEnv) github(cfg config.Config) *gh.Client {
 // registry returns the registered gatherers.
 func (e routineEnv) registry(cfg config.Config) (*routine.Registry, error) {
 	var reg routine.Registry
-	if err := reg.Register(github.New(e.github(cfg))); err != nil {
-		return nil, err
+	client := e.github(cfg)
+	for _, g := range []routine.Gatherer{github.New(client), github.NewWeek(client)} {
+		if err := reg.Register(g); err != nil {
+			return nil, err
+		}
 	}
 	return &reg, nil
 }
@@ -120,7 +128,10 @@ func newRoutineCmd(a *app) *cobra.Command {
 		newRoutineRemoveCmd(),
 		newRoutineRunCmd(a),
 		newRoutineLogsCmd(),
-		newRoutineShowCmd(),
+		newRoutineShowCmd(a),
+		newRoutineOpenCmd(a),
+		newRoutineMuteCmd(a),
+		newRoutineUnmuteCmd(),
 		newRoutineStatsCmd(),
 	)
 	return cmd
@@ -516,12 +527,14 @@ func routineLogs(cmd *cobra.Command, name string, n int) error {
 	return tw.Flush()
 }
 
-func newRoutineShowCmd() *cobra.Command {
+func newRoutineShowCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <name> [run-id]",
 		Short: "Print a routine's latest digest, or an older one",
 		Long: "Show prints the digest of a routine's newest run. With a run ID, which `gofer\n" +
-			"routine logs` lists, it prints the digest of that run.",
+			"routine logs` lists, it prints the digest of that run.\n\n" +
+			"On a terminal the digest has colours and links. Piped or redirected, it is the\n" +
+			"Markdown that gofer saved.",
 		Example: "  gofer routine show pr-digest\n  gofer routine show pr-digest 20260926T090000Z",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 2 {
@@ -538,8 +551,7 @@ func newRoutineShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), digest)
-			return err
+			return a.printDigest(cmd.OutOrStdout(), digest)
 		},
 	}
 }

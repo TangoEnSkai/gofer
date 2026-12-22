@@ -35,6 +35,18 @@ does not serve a scenario goes to the backlog.
 | Inbound | A paid agent (Claude Code, Codex) calls `gofer mcp serve` tools to offload chores, e.g. "run S1 now", "check CI on these 5 PRs" |
 | Outbound | gofer hands a task it judges too heavy (e.g. a real bug fix found during S2) to `claude -p` / `codex exec` in the task's worktree, with confirmation |
 
+### S4 — Weekly review (after v0.1.0)
+
+| | |
+|---|---|
+| Trigger | Scheduled, Fridays 17:00 (launchd) |
+| Input | My pull requests that were merged, opened, or closed without merging in the last 7 days, across GitHub |
+| Gather | `gh search prs --author @me` by date closed and date created; optionally one more search for each target ("10 merged since 2026-12-22 in this repository") |
+| Judge | Summarise in two or three sentences what the work was about. Numbers, medians and lists come from Go code, so the review is complete without a model. |
+| Output | Digest in run history + macOS notification |
+| Writes | None (read-only) |
+| Replaces | Counting merged pull requests by hand every week to see whether a target is on track |
+
 ## Backlog candidates
 
 - Draft English replies to PR review comments

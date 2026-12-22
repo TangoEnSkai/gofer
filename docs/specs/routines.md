@@ -133,6 +133,29 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
    starts with a note that no model was used and why.
 7. **changes** — an open PR that the previous run did not list, or listed in
    another category, is marked `new` or `was: <category>`.
+8. **mutes** (#75, [ADR-0011](../decisions/0011-mutes-are-local-state.md)) —
+   the signals step drops muted PRs, so neither the judge nor the counts and the
+   notification include them; the last line of the digest says how many there
+   are. They come back when the time is over, somebody else comments or reviews,
+   or CI starts to fail.
+9. **layout** (#73) — under "Waiting on maintainer", PRs without news share one
+   line per repository. One that is marked, has a next step, or where somebody
+   else spoke last keeps its own entry.
+
+### `github.my_week` (S4, #77)
+
+- `with`: `days` (1–90, default 7), `send_private` (default false, ADR-0010),
+  `merged_targets` (up to 10 of `{merged: 10, since: 2026-12-22, repo:
+  owner/name}`; without `repo`, all repositories count).
+- Gather: `gh search prs --author=@me` with `--closed`, `--created` and, for each
+  target, `--merged-at`. The same searches with `--visibility=public` tell which
+  pull requests the judge may see. If the list of merged or new pull requests
+  cannot be read, the run fails: wrong numbers are worse than none.
+- Go computes the counts, the median time from opening to merging (apart for the
+  author's own repositories, where nobody has to be waited for), the target
+  counts and the lists by repository. The judge only writes a summary of two or
+  three sentences, so the fallback digest (ADR-0008) lacks nothing else.
+- Bundled as `weekly-review`: Fridays at 17:00, `notify: always`.
 
 ## 4. Rate limiting (#22)
 
@@ -210,6 +233,15 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
 - Keep the newest 60 runs per routine.
 - `gofer routine logs <name> [-n 5]` lists runs with their local start time;
   `gofer routine show <name> [<run-id>]` prints the newest digest, or that run's.
+  On a terminal the digest has colours, links and wrapped lines (`NO_COLOR` and
+  `TERM=dumb` are respected); a pipe or file gets the saved Markdown.
+- `gofer routine run` shows `checked 12 of 28 pull requests` while it gathers,
+  when standard error is a terminal.
+- `gofer routine open <name>` opens the PRs under "Needs action" in the newest
+  digest in the browser, and asks first when there are more than five. An
+  address from the run record is only opened if it is the https page of that PR.
+- `gofer routine mute <name> [<pr>] [--days 14]` and `unmute <name> <pr>` keep
+  `mutes.json` in this directory; without a PR, `mute` lists them.
 - `gofer routine stats <name> [--days 7]` lists every scheduled time with the
   run that served it: delivered (`ok`, `partial`), `failed`, or `no run`.
 - A run typed by a person for a name without a spec exits with code 2 and
