@@ -218,21 +218,33 @@ func (a *app) offerSchedule(cmd *cobra.Command, env routineEnv, in *lineReader, 
 		next = ", next on " + times[0].Format("Mon 2006-01-02 at 15:04")
 	}
 	fmt.Fprintf(out, "launchd can run it on schedule %q%s, and post a notification when\nsomething needs you. Schedule it? [y]es / [n]o\n", spec.Schedule, next)
+	yes, err := askYesNo(ctx, in, out)
+	if err != nil {
+		return err
+	}
+	if !yes {
+		fmt.Fprintf(out, "Not scheduled. You can do it later with: %s\n", add)
+		return nil
+	}
+	if err := a.routineAdd(cmd, spec.Name, bundled, false); err != nil {
+		return err
+	}
+	fmt.Fprintln(out, "Done. Change the time in the spec file and run the same command again: gofer routine add "+spec.Name)
+	return nil
+}
+
+// askYesNo reads the answer to a question that has just been printed.
+func askYesNo(ctx context.Context, in *lineReader, out io.Writer) (bool, error) {
 	for {
 		answer, err := askLine(ctx, in, out)
 		if err != nil {
-			return err
+			return false, err
 		}
 		switch strings.ToLower(strings.TrimSpace(answer)) {
 		case "y", "yes":
-			if err := a.routineAdd(cmd, spec.Name, bundled, false); err != nil {
-				return err
-			}
-			fmt.Fprintln(out, "Done. Change the time in the spec file and run the same command again: gofer routine add "+spec.Name)
-			return nil
+			return true, nil
 		case "n", "no":
-			fmt.Fprintf(out, "Not scheduled. You can do it later with: %s\n", add)
-			return nil
+			return false, nil
 		}
 		fmt.Fprintln(out, "Please answer y or n.")
 	}

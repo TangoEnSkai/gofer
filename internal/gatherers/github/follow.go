@@ -69,7 +69,7 @@ func (r *run) follow(ctx agent.Context, prs []gh.PR) ([]gh.PR, error) {
 	}
 	looked := 0
 	for _, it := range r.previousItems() {
-		if !slices.Contains(categories, it.Category) || open[it.URL] || looked == maxFollowed {
+		if !slices.Contains(categories, it.Category) && it.Category != Muted || open[it.URL] || looked == maxFollowed {
 			continue
 		}
 		looked++
