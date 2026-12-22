@@ -134,6 +134,21 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
 7. **changes** — an open PR that the previous run did not list, or listed in
    another category, is marked `new` or `was: <category>`.
 
+### `github.my_week` (S4, #77)
+
+- `with`: `days` (1–90, default 7), `send_private` (default false, ADR-0010),
+  `merged_targets` (up to 10 of `{merged: 10, since: 2026-12-22, repo:
+  owner/name}`; without `repo`, all repositories count).
+- Gather: `gh search prs --author=@me` with `--closed`, `--created` and, for each
+  target, `--merged-at`. The same searches with `--visibility=public` tell which
+  pull requests the judge may see. If the list of merged or new pull requests
+  cannot be read, the run fails: wrong numbers are worse than none.
+- Go computes the counts, the median time from opening to merging (apart for the
+  author's own repositories, where nobody has to be waited for), the target
+  counts and the lists by repository. The judge only writes a summary of two or
+  three sentences, so the fallback digest (ADR-0008) lacks nothing else.
+- Bundled as `weekly-review`: Fridays at 17:00, `notify: always`.
+
 ## 4. Rate limiting (#22)
 
 - Gemini model built with `genai.HTTPOptions.RetryOptions` (spike Q5 finding).
