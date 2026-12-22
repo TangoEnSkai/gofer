@@ -329,11 +329,28 @@ func loadSpec(dir, name string) (routine.Spec, error) {
 	spec, err := routine.Load(dir, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		if _, berr := fs.Stat(routine.Bundled, "bundled/"+name+".yaml"); berr == nil {
-			err = fmt.Errorf("%w; add the bundled routine with: gofer routine add %s --from-bundled", err, name)
+			err = fmt.Errorf("%w; try the bundled routine with: gofer routine run %s --bundled, or schedule it with: gofer routine add %s --from-bundled", err, name, name)
 		}
 		return spec, usageError(err)
 	}
 	return spec, err
+}
+
+// findSpec returns the spec of a routine from the routines directory, or the
+// one shipped with gofer.
+func findSpec(name string, bundled bool) (routine.Spec, error) {
+	if bundled {
+		spec, err := routine.LoadBundled(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			err = usageError(fmt.Errorf("no bundled routine is called %q (bundled: %s)", name, strings.Join(bundledNames(), ", ")))
+		}
+		return spec, err
+	}
+	dir, err := routine.DefaultDir()
+	if err != nil {
+		return routine.Spec{}, err
+	}
+	return loadSpec(dir, name)
 }
 
 func newRoutineListCmd() *cobra.Command {

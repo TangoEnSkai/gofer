@@ -106,7 +106,7 @@ func newRootCmdFor(a *app) *cobra.Command {
 
 	cmd.AddCommand(newSessionsCmd())
 
-	cmd.AddCommand(newVersionCmd(), newDoctorCmd(a), newRoutineCmd(a))
+	cmd.AddCommand(newInitCmd(a), newVersionCmd(), newDoctorCmd(a), newRoutineCmd(a))
 	return cmd
 }
 
