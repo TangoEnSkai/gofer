@@ -36,3 +36,4 @@ irreversible, or conflict with a constraint go to the owner first.
 | [0007](0007-gatherers-are-go-code.md) | Gatherers are Go code; the judge has no tools in v0.1.0 | Accepted |
 | [0008](0008-signals-only-digest.md) | A digest falls back to signals when the model is unavailable | Accepted |
 | [0009](0009-excluded-owners.md) | Excluded owners are left out of the query, not filtered afterwards | Accepted |
+| [0010](0010-private-repositories-stay-local.md) | The judge is not told about private repositories | Accepted |

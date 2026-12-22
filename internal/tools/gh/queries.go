@@ -123,6 +123,15 @@ type IssueDetail struct {
 // [1, MaxSearchLimit]; the tool clamps it to MaxLimit before calling.
 // Excluded owners' pull requests are left out by the query itself.
 func (c *Client) SearchMyOpenPRs(ctx context.Context, limit int) ([]PR, error) {
+	return c.searchMyOpenPRs(ctx, limit)
+}
+
+// SearchMyPublicOpenPRs is SearchMyOpenPRs for public repositories only.
+func (c *Client) SearchMyPublicOpenPRs(ctx context.Context, limit int) ([]PR, error) {
+	return c.searchMyOpenPRs(ctx, limit, "--visibility=public")
+}
+
+func (c *Client) searchMyOpenPRs(ctx context.Context, limit int, filters ...string) ([]PR, error) {
 	var raw []ghPR
 	n := min(max(limit, 0), MaxSearchLimit)
 	if n == 0 {
@@ -130,6 +139,7 @@ func (c *Client) SearchMyOpenPRs(ctx context.Context, limit int) ([]PR, error) {
 	}
 	args := []string{"search", "prs", "--author=@me", "--state=open",
 		"--sort=updated", "--order=desc", "--limit=" + strconv.Itoa(n), "--json=" + searchPRFields}
+	args = append(args, filters...)
 	if err := c.json(ctx, &raw, append(args, c.searchExclusions()...)...); err != nil {
 		return nil, err
 	}

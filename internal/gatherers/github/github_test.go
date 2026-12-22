@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -42,6 +44,7 @@ type fakeGH struct {
 	mu       sync.Mutex
 	calls    map[string]int
 	failures map[string][]error
+	private  []string // items such as "octo-org/widgets#42"
 }
 
 func newFakeGH(t *testing.T) *fakeGH {
@@ -77,6 +80,9 @@ var (
 func (f *fakeGH) run(_ context.Context, args ...string) ([]byte, error) {
 	key := args[0]
 	var item string
+	if key == "search" && slices.Contains(args, "--visibility=public") {
+		key = "search public"
+	}
 	if args[0] == "pr" {
 		repo := strings.TrimPrefix(args[2], "--repo=")
 		item = repo + "#" + args[len(args)-1]
@@ -94,6 +100,15 @@ func (f *fakeGH) run(_ context.Context, args ...string) ([]byte, error) {
 	switch key {
 	case "search":
 		return f.fx.Search, nil
+	case "search public":
+		var all []map[string]any
+		if err := json.Unmarshal(f.fx.Search, &all); err != nil {
+			return nil, err
+		}
+		return json.Marshal(slices.DeleteFunc(all, func(pr map[string]any) bool {
+			repo := pr["repository"].(map[string]any)["nameWithOwner"]
+			return slices.Contains(f.private, fmt.Sprintf("%v#%v", repo, pr["number"]))
+		}))
 	case "api":
 		if args[len(args)-1] != "user" || !strings.Contains(strings.Join(args, " "), "--method=GET") {
 			f.t.Errorf("unexpected gh api call %q", args)
@@ -202,6 +217,7 @@ func TestSignalsGolden(t *testing.T) {
 
 	for key, want := range map[string]int{
 		"search":                    1,
+		"search public":             1,
 		"api":                       1,
 		"checks databricks/cli#100": 2, // one transient failure, then success
 		"view other-org/lib#6":      attempts,

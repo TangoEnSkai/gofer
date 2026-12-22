@@ -29,6 +29,7 @@ const Name = "github.my_open_prs"
 const (
 	paramLimit          = "limit"
 	paramStaleAfterDays = "stale_after_days"
+	paramSendPrivate    = "send_private"
 
 	defaultLimit          = 50
 	defaultStaleAfterDays = 14
@@ -70,6 +71,9 @@ func (*MyOpenPRs) Validate(with map[string]any) error {
 
 type params struct {
 	limit, staleAfterDays int
+	// sendPrivate lets the judge see pull requests of private repositories
+	// (ADR-0010).
+	sendPrivate bool
 }
 
 func parseParams(with map[string]any) (params, error) {
@@ -88,8 +92,13 @@ func parseParams(with map[string]any) (params, error) {
 			p.limit, err = intParam(k, with[k], 1, gh.MaxSearchLimit)
 		case paramStaleAfterDays:
 			p.staleAfterDays, err = intParam(k, with[k], 1, maxStaleAfterDays)
+		case paramSendPrivate:
+			var ok bool
+			if p.sendPrivate, ok = with[k].(bool); !ok {
+				err = fmt.Errorf("%s must be true or false, got %T %v", k, with[k], with[k])
+			}
 		default:
-			err = fmt.Errorf("unknown parameter %q (want %s or %s)", k, paramLimit, paramStaleAfterDays)
+			err = fmt.Errorf("unknown parameter %q (want %s, %s or %s)", k, paramLimit, paramStaleAfterDays, paramSendPrivate)
 		}
 		errs = append(errs, err)
 	}
@@ -164,6 +173,18 @@ type run struct {
 	truncated bool     // the search returned limit PRs, so older ones were cut
 	date      string   // the run's date, for the digest title
 	gathered  []prInfo // in list order; set by the signals node
+	// public has the URLs of the pull requests known to be in public
+	// repositories. publicErr says why it could not be read.
+	public    map[string]bool
+	publicErr error
+}
+
+// withheld reports whether the judge must not see the pull request at url,
+// because its repository is private or not known to be public (ADR-0010).
+func (r *run) withheld(url string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.params.sendPrivate && !r.public[url]
 }
 
 // fetched is one pull request as gathered: the search result plus whatever
@@ -189,11 +210,30 @@ func (r *run) list(ctx agent.Context, _ any) ([]gh.PR, error) {
 	if gh.IsFatal(err) {
 		return nil, err
 	}
+	// gh does not say whether a found repository is private, so ask for the
+	// public ones. When that fails, all of them count as private.
+	public := map[string]bool{}
+	var publicErr error
+	if !r.params.sendPrivate && len(prs) > 0 {
+		var found []gh.PR
+		found, publicErr = retry(ctx, r.backoff, func() ([]gh.PR, error) {
+			return r.client.SearchMyPublicOpenPRs(ctx, r.params.limit)
+		})
+		if gh.IsFatal(publicErr) {
+			return nil, publicErr
+		}
+		if publicErr == nil {
+			for _, pr := range found {
+				public[pr.URL] = true
+			}
+		}
+	}
 	// Otherwise a missing login is tolerated: every PR's author is the
 	// viewer (the search is --author=@me), and signals falls back to it.
 	r.mu.Lock()
 	r.viewer = login
 	r.truncated = len(prs) >= r.params.limit
+	r.public, r.publicErr = public, publicErr
 	r.mu.Unlock()
 	if prs == nil {
 		prs = []gh.PR{}
