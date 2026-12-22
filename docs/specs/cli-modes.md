@@ -60,6 +60,12 @@ gofer -p "..." --output json
 - Line-based; `bufio` input, no TUI dependency (TUI is M5).
 - Streams model text as it arrives; shows tool calls as `▸ tool(args…)` lines
   (args truncated to one line).
+- Text from the model and from GitHub is cleaned before it is printed: control
+  characters and bidirectional overrides appear as escapes such as `\x1b`, so
+  that a command cannot hide from the person approving it.
+- Lines that arrive together, such as a pasted text, are one prompt. Only what
+  is typed after a confirmation question is shown can answer it; anything
+  entered before is dropped, and the REPL says so.
 - Confirmation prompt shows the tool name and full arguments (for `bash`, the
   exact command; for edits, a unified diff preview of `old_string → new_string`).
   `a` approves the same tool **with identical arguments** for the rest of the

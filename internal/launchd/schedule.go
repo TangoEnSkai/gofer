@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // MaxIntervals caps how many StartCalendarInterval entries a schedule may
@@ -218,4 +219,39 @@ func number(s string) (int, error) {
 		return 0, fmt.Errorf("%q: %w", s, err)
 	}
 	return n, nil
+}
+
+// Times returns, in order, the times in [from, to) at which launchd would
+// start a job with the given schedule, in from's location.
+func Times(schedule []CalendarInterval, from, to time.Time) []time.Time {
+	matches := func(want *int, v int) bool { return want == nil || *want == v }
+	values := func(want *int, n int) []int {
+		if want != nil {
+			return []int{*want}
+		}
+		all := make([]int, n)
+		for i := range all {
+			all[i] = i
+		}
+		return all
+	}
+	var out []time.Time
+	y, m, d := from.Date()
+	for day := time.Date(y, m, d, 0, 0, 0, 0, from.Location()); day.Before(to); day = day.AddDate(0, 0, 1) {
+		for _, ci := range schedule {
+			if !matches(ci.Month, int(day.Month())) || !matches(ci.Day, day.Day()) || !matches(ci.Weekday, int(day.Weekday())) {
+				continue
+			}
+			for _, h := range values(ci.Hour, 24) {
+				for _, min := range values(ci.Minute, 60) {
+					at := time.Date(day.Year(), day.Month(), day.Day(), h, min, 0, 0, day.Location())
+					if !at.Before(from) && at.Before(to) {
+						out = append(out, at)
+					}
+				}
+			}
+		}
+	}
+	slices.SortFunc(out, time.Time.Compare)
+	return slices.CompactFunc(out, time.Time.Equal)
 }

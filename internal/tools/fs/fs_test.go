@@ -65,7 +65,7 @@ func names(ts []tool.Tool) []string {
 
 func TestConstructors(t *testing.T) {
 	root := t.TempDir()
-	ro, err := ReadOnlyTools(root)
+	ro, err := ReadOnlyTools(root, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestConstructors(t *testing.T) {
 	}
 	file := filepath.Join(root, "file.txt")
 	writeTestFile(t, file, "x")
-	if _, err := ReadOnlyTools(file); err == nil {
+	if _, err := ReadOnlyTools(file, Options{}); err == nil {
 		t.Error("ReadOnlyTools on a file root: err = nil")
 	}
 }

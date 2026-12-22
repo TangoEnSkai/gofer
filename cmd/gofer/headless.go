@@ -19,6 +19,7 @@ import (
 	"github.com/TangoEnSkai/gofer/internal/agent"
 	goferapp "github.com/TangoEnSkai/gofer/internal/app"
 	"github.com/TangoEnSkai/gofer/internal/config"
+	"github.com/TangoEnSkai/gofer/internal/termtext"
 )
 
 // Headless output formats (--output).
@@ -236,7 +237,7 @@ func (h *headlessRun) finish() error {
 			if !strings.HasSuffix(r, "\n") {
 				r += "\n"
 			}
-			_, h.err = io.WriteString(h.out, r)
+			_, h.err = io.WriteString(h.out, termtext.Clean(r))
 		}
 	}
 	if h.err != nil {

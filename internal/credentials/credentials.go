@@ -19,6 +19,12 @@ const (
 	SourceKeychain  = "keychain"
 )
 
+// EnvVars are the environment variables an API key is read from.
+var EnvVars = []string{
+	strings.TrimPrefix(SourceGeminiEnv, "env:"),
+	strings.TrimPrefix(SourceGoogleEnv, "env:"),
+}
+
 // The Keychain item that holds the key, created with:
 //
 //	security add-generic-password -s gofer -a gemini -w

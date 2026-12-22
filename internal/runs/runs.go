@@ -28,6 +28,12 @@ const (
 	StatusPartial = "partial"
 )
 
+// What started a run. Records of older versions do not say.
+const (
+	TriggerSchedule = "schedule" // launchd
+	TriggerManual   = "manual"
+)
+
 // DefaultKeep is the number of runs Prune keeps per routine.
 const DefaultKeep = 60
 
@@ -43,6 +49,9 @@ const maxIDAttempts = 1000
 // ErrNoRuns is returned, wrapped, by Latest when a routine has no runs.
 var ErrNoRuns = errors.New("no runs recorded")
 
+// ErrNoRun is returned, wrapped, by Get when a routine has no run of that ID.
+var ErrNoRun = errors.New("no such run")
+
 var (
 	nameRE = regexp.MustCompile(`^[a-z0-9-]+$`)
 	idRE   = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z(-[0-9]+)?$`)
@@ -54,18 +63,50 @@ type Record struct {
 	ID         string    `json:"id"`
 	StartedAt  time.Time `json:"started_at"`
 	FinishedAt time.Time `json:"finished_at"`
+	Trigger    string    `json:"trigger,omitempty"`
 	Status     string    `json:"status"`
 	Model      string    `json:"model,omitempty"`
 	ModelCalls int       `json:"model_calls"`
 	// Fallback says why the digest was made without the model (ADR-0008).
 	// Such a run is partial.
-	Fallback   string         `json:"fallback,omitempty"`
-	Tokens     Tokens         `json:"tokens"`
-	Counts     map[string]int `json:"counts,omitempty"`
-	Headline   string         `json:"headline,omitempty"`
-	ItemErrors []ItemError    `json:"item_errors,omitempty"`
-	Error      string         `json:"error,omitempty"`
-	Version    string         `json:"gofer_version,omitempty"`
+	Fallback string         `json:"fallback,omitempty"`
+	Tokens   Tokens         `json:"tokens"`
+	Counts   map[string]int `json:"counts,omitempty"`
+	Headline string         `json:"headline,omitempty"`
+	// Items is what the digest listed. It is null for a failed run and for
+	// runs of versions that did not record it.
+	Items      []Item      `json:"items"`
+	ItemErrors []ItemError `json:"item_errors,omitempty"`
+	Error      string      `json:"error,omitempty"`
+	Version    string      `json:"gofer_version,omitempty"`
+}
+
+// Item is one thing that a digest listed, such as a pull request. The next run
+// compares itself with the items of the last one.
+type Item struct {
+	URL        string `json:"url"`
+	Repo       string `json:"repo,omitempty"`
+	Number     int    `json:"number,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Category   string `json:"category"`
+	State      string `json:"state,omitempty"` // of a watched issue: open or closed
+	Reason     string `json:"reason,omitempty"`
+	NextAction string `json:"next_action,omitempty"`
+	// Signals are what gofer measured, for an open pull request.
+	Signals *Signals `json:"signals,omitempty"`
+}
+
+// Signals are the facts about an open pull request that a digest rests on.
+type Signals struct {
+	CI                string `json:"ci"`                    // failing, pending, passing, none, or unknown
+	Review            string `json:"review"`                // changes_requested, approved, review_required, none, or unknown
+	Mergeable         string `json:"mergeable"`             // mergeable, conflicting, or unknown
+	MergeState        string `json:"merge_state,omitempty"` // GitHub's mergeStateStatus in lower case, e.g. blocked
+	Draft             bool   `json:"draft"`
+	DaysSinceActivity int    `json:"days_since_activity"`
+	Inactive          bool   `json:"inactive"` // for as long as the spec's stale_after_days
+	StaleLabel        bool   `json:"stale_label"`
+	LastCommentByMe   bool   `json:"last_comment_by_me"`
 }
 
 // Tokens is the model token usage of a run.
@@ -205,18 +246,51 @@ func (s Store) List(name string, n int) ([]Record, error) {
 	}
 	recs := make([]Record, 0, len(ids))
 	for _, id := range ids {
-		path := filepath.Join(dir, id+".json")
-		data, err := os.ReadFile(path)
+		rec, err := readRecord(dir, id)
 		if err != nil {
-			return nil, fmt.Errorf("runs: %w", err)
-		}
-		var rec Record
-		if err := json.Unmarshal(data, &rec); err != nil {
-			return nil, fmt.Errorf("runs: %s: %w", path, err)
+			return nil, err
 		}
 		recs = append(recs, rec)
 	}
 	return recs, nil
+}
+
+func readRecord(dir, id string) (Record, error) {
+	path := filepath.Join(dir, id+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Record{}, fmt.Errorf("runs: %w", err)
+	}
+	var rec Record
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return Record{}, fmt.Errorf("runs: %s: %w", path, err)
+	}
+	return rec, nil
+}
+
+// Get returns the run with the given ID and its digest. It returns an error
+// wrapping ErrNoRun when the routine has no such run, for example because
+// Prune has removed it.
+func (s Store) Get(name, id string) (Record, string, error) {
+	dir, err := s.routineDir(name)
+	if err != nil {
+		return Record{}, "", err
+	}
+	if !idRE.MatchString(id) {
+		return Record{}, "", fmt.Errorf("runs: %w: %q is not a run ID (want for example 20260926T090000Z)", ErrNoRun, id)
+	}
+	rec, err := readRecord(dir, id)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Record{}, "", fmt.Errorf("runs: %w: %s has no run %s", ErrNoRun, name, id)
+	}
+	if err != nil {
+		return Record{}, "", err
+	}
+	digest, err := os.ReadFile(filepath.Join(dir, id+".md"))
+	if err != nil {
+		return Record{}, "", fmt.Errorf("runs: %w", err)
+	}
+	return rec, string(digest), nil
 }
 
 // Latest returns the newest record of the routine and its digest, which is
@@ -230,12 +304,22 @@ func (s Store) Latest(name string) (Record, string, error) {
 	if len(recs) == 0 {
 		return Record{}, "", fmt.Errorf("runs: %s: %w", name, ErrNoRuns)
 	}
-	dir, _ := s.routineDir(name)
-	digest, err := os.ReadFile(filepath.Join(dir, recs[0].ID+".md"))
+	return s.Get(name, recs[0].ID)
+}
+
+// LastDelivered returns the newest run that delivered a digest and recorded
+// its items, or nil when there is none.
+func (s Store) LastDelivered(name string) (*Record, error) {
+	recs, err := s.List(name, 0)
 	if err != nil {
-		return Record{}, "", fmt.Errorf("runs: %w", err)
+		return nil, err
 	}
-	return recs[0], string(digest), nil
+	for _, rec := range recs {
+		if rec.Status != StatusFailed && rec.Items != nil {
+			return &rec, nil
+		}
+	}
+	return nil, nil
 }
 
 // Prune removes all but the newest keep runs of the routine, deleting each

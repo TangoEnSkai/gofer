@@ -179,6 +179,89 @@ func TestBuildRefusesDeniedDir(t *testing.T) {
 	}
 }
 
+// The read-only profile honours deny_dirs too; it is the default for -p.
+func TestBuildReadOnlyToolsHonourDenyDirs(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "work", "plan.md"), []byte("CONFIDENTIAL"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.DenyDirs = []string{filepath.Join(dir, "work")}
+	for _, mode := range []Mode{Headless, Routine} {
+		m := llmtest.New(llmtest.Call("read_file", map[string]any{"path": "work/plan.md"}), llmtest.Text("done"))
+		a, err := Build(context.Background(), cfg, mode, options(t, dir, m, nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		sid, err := a.NewSession(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := agent.Ask(context.Background(), a.Runner, UserID, sid, "what is the plan?", nil); err != nil {
+			t.Fatal(err)
+		}
+		reqs := m.Requests()
+		if seen := llmtest.Transcript(reqs[len(reqs)-1]); strings.Contains(seen, "CONFIDENTIAL") || !strings.Contains(seen, "deny_dirs") {
+			t.Errorf("%v: the model saw:\n%s", mode, seen)
+		}
+	}
+}
+
+// deny_dirs also covers directories inside the workdir, for the file tools and
+// for project instructions, and commands do not get gofer's API key.
+func TestBuildKeepsDeniedDataAndKeyFromModel(t *testing.T) {
+	t.Setenv("GEMINI_API_KEY", "key-from-env")
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "work"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "work", "plan.md"), []byte("CONFIDENTIAL"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("work/plan.md", filepath.Join(dir, "AGENTS.md")); err != nil {
+		t.Fatal(err)
+	}
+	m := llmtest.New(
+		llmtest.Call("read_file", map[string]any{"path": "work/plan.md"}),
+		llmtest.Call("grep", map[string]any{"pattern": "CONF"}),
+		llmtest.Call("bash", map[string]any{"command": "echo key=$GEMINI_API_KEY"}),
+		llmtest.Text("done"),
+	)
+	cfg := config.Default()
+	cfg.DenyDirs = []string{filepath.Join(dir, "work")}
+	opts := options(t, dir, m, nil)
+	opts.AllowWrites = true
+	a, err := Build(context.Background(), cfg, Headless, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, err := a.NewSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.Ask(context.Background(), a.Runner, UserID, sid, "what is the plan?", nil); err != nil {
+		t.Fatal(err)
+	}
+	reqs := m.Requests()
+	if len(reqs) != 4 {
+		t.Fatalf("model requests = %d, want 4", len(reqs))
+	}
+	seen := llmtest.Transcript(reqs[3]) + reqs[3].Config.SystemInstruction.Parts[0].Text
+	for _, leak := range []string{"CONFIDENTIAL", "key-from-env"} {
+		if strings.Contains(seen, leak) {
+			t.Errorf("the model saw %q", leak)
+		}
+	}
+	for _, want := range []string{"deny_dirs) does not allow", "was not read", "key="} {
+		if !strings.Contains(seen, want) {
+			t.Errorf("the model input lacks %q", want)
+		}
+	}
+}
+
 // The config's excluded owners reach the model-facing github tool: the fake
 // gh in options fails the test if it runs.
 func TestBuildExcludesOwners(t *testing.T) {

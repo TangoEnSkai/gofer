@@ -29,8 +29,12 @@ import (
 	"google.golang.org/adk/v2/tool/functiontool"
 )
 
-// Options configures the write-capable tools.
+// Options configures the tools.
 type Options struct {
+	// Denied reports whether an absolute, symlink-resolved path must not be
+	// read, listed, or written although it is inside the root. Nil denies
+	// nothing.
+	Denied func(path string) bool
 	// ConfirmWrites makes write_file and edit_file request user confirmation
 	// on every call. It is the M1 interactive default (ADR-0003).
 	ConfirmWrites bool
@@ -38,12 +42,12 @@ type Options struct {
 
 // ReadOnlyTools returns read_file, glob, and grep confined to root. Unattended
 // routine runs register only these (ADR-0003).
-func ReadOnlyTools(root string) ([]tool.Tool, error) {
+func ReadOnlyTools(root string, opts Options) ([]tool.Tool, error) {
 	w, err := newWorkspace(root)
 	if err != nil {
 		return nil, err
 	}
-	return w.tools(false, Options{})
+	return w.tools(false, opts)
 }
 
 // Tools returns read_file, write_file, edit_file, glob, and grep confined to
@@ -68,6 +72,8 @@ type workspace struct {
 	root  string // absolute and symlink-resolved
 	given string // absolute as given, so absolute paths under it are accepted
 	rg    string // ripgrep binary, or "" for the Go fallback
+
+	denied func(path string) bool // see Options.Denied; never nil
 }
 
 func newWorkspace(root string) (*workspace, error) {
@@ -84,10 +90,13 @@ func newWorkspace(root string) (*workspace, error) {
 	} else if !fi.IsDir() {
 		return nil, fmt.Errorf("workspace root %s is not a directory", root)
 	}
-	return &workspace{root: resolved, given: abs, rg: lookRipgrep()}, nil
+	return &workspace{root: resolved, given: abs, rg: lookRipgrep(), denied: func(string) bool { return false }}, nil
 }
 
 func (w *workspace) tools(writes bool, opts Options) ([]tool.Tool, error) {
+	if opts.Denied != nil {
+		w.denied = opts.Denied
+	}
 	var ts []tool.Tool
 	var errs []error
 	add := func(t tool.Tool, err error) {
@@ -172,6 +181,9 @@ func (w *workspace) resolve(arg string) (string, error) {
 	full := filepath.Join(resolved, rest)
 	if !within(w.root, full) {
 		return "", fmt.Errorf("%s: path resolves outside the workspace root", arg)
+	}
+	if w.denied(full) {
+		return "", fmt.Errorf("%s: the user's config (deny_dirs) does not allow access to this directory", arg)
 	}
 	return full, nil
 }

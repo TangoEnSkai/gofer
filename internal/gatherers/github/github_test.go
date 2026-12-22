@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -42,6 +44,8 @@ type fakeGH struct {
 	mu       sync.Mutex
 	calls    map[string]int
 	failures map[string][]error
+	private  []string          // items such as "octo-org/widgets#42"
+	issues   map[string]string // item to JSON
 }
 
 func newFakeGH(t *testing.T) *fakeGH {
@@ -77,10 +81,16 @@ var (
 func (f *fakeGH) run(_ context.Context, args ...string) ([]byte, error) {
 	key := args[0]
 	var item string
-	if args[0] == "pr" {
+	if key == "search" && slices.Contains(args, "--visibility=public") {
+		key = "search public"
+	}
+	if args[0] == "pr" || args[0] == "issue" {
 		repo := strings.TrimPrefix(args[2], "--repo=")
 		item = repo + "#" + args[len(args)-1]
 		key = args[1] + " " + item
+		if args[0] == "issue" {
+			key = "issue " + item
+		}
 	}
 	f.mu.Lock()
 	f.calls[key]++
@@ -94,11 +104,26 @@ func (f *fakeGH) run(_ context.Context, args ...string) ([]byte, error) {
 	switch key {
 	case "search":
 		return f.fx.Search, nil
+	case "search public":
+		var all []map[string]any
+		if err := json.Unmarshal(f.fx.Search, &all); err != nil {
+			return nil, err
+		}
+		return json.Marshal(slices.DeleteFunc(all, func(pr map[string]any) bool {
+			repo := pr["repository"].(map[string]any)["nameWithOwner"]
+			return slices.Contains(f.private, fmt.Sprintf("%v#%v", repo, pr["number"]))
+		}))
 	case "api":
 		if args[len(args)-1] != "user" || !strings.Contains(strings.Join(args, " "), "--method=GET") {
 			f.t.Errorf("unexpected gh api call %q", args)
 		}
 		return json.Marshal(map[string]string{"login": f.fx.Viewer})
+	}
+	if args[0] == "issue" {
+		if v, ok := f.issues[item]; ok {
+			return []byte(v), nil
+		}
+		return nil, errBadGateway
 	}
 	switch args[1] {
 	case "view":
@@ -202,6 +227,7 @@ func TestSignalsGolden(t *testing.T) {
 
 	for key, want := range map[string]int{
 		"search":                    1,
+		"search public":             1,
 		"api":                       1,
 		"checks databricks/cli#100": 2, // one transient failure, then success
 		"view other-org/lib#6":      attempts,
@@ -535,5 +561,12 @@ func TestCISignal(t *testing.T) {
 	}
 	if got := ciSignal(nil); got != "unknown" {
 		t.Errorf("ciSignal(nil) = %q", got)
+	}
+}
+
+// Digests are printed in a terminal, and titles are written by other people.
+func TestOneLineIsSafeToPrint(t *testing.T) {
+	if got, want := oneLine(" fix\n\x1b]0;owned\x07  it "), `fix \x1b]0;owned\x07 it`; got != want {
+		t.Errorf("oneLine = %q, want %q", got, want)
 	}
 }

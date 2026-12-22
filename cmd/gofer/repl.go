@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"context"
 	"errors"
 	"fmt"
@@ -19,6 +18,7 @@ import (
 	"github.com/TangoEnSkai/gofer/internal/agent"
 	goferapp "github.com/TangoEnSkai/gofer/internal/app"
 	"github.com/TangoEnSkai/gofer/internal/config"
+	"github.com/TangoEnSkai/gofer/internal/termtext"
 )
 
 const replHelp = `Type a request and press Enter. Commands:
@@ -55,7 +55,7 @@ func (a *app) interactive(ctx context.Context, cfg config.Config, stdout, stderr
 // asked about on the same input.
 type repl struct {
 	app    *goferapp.App
-	in     *bufio.Scanner
+	in     *lineReader
 	out    io.Writer // shared with the interrupt handler, so writes are serialized
 	errOut io.Writer
 
@@ -74,11 +74,9 @@ type repl struct {
 }
 
 func newREPL(ga *goferapp.App, in io.Reader, out, errOut io.Writer) *repl {
-	sc := bufio.NewScanner(in)
-	sc.Buffer(make([]byte, 64<<10), 1<<20)
 	return &repl{
 		app:    ga,
-		in:     sc,
+		in:     newLineReader(in),
 		out:    &syncWriter{w: out},
 		errOut: errOut,
 		always: make(map[string]bool),
@@ -104,11 +102,13 @@ func (r *repl) run(ctx context.Context, sigs <-chan os.Signal) error {
 	fmt.Fprintln(r.out, "Type /help for commands, /exit to quit.")
 	for !r.eof {
 		fmt.Fprint(r.out, "> ")
-		if !r.in.Scan() {
+		line, ok := r.in.prompt()
+		if !ok {
+			r.eof = true
 			fmt.Fprintln(r.out)
 			break
 		}
-		line := strings.TrimSpace(r.in.Text())
+		line = strings.TrimSpace(line)
 		switch {
 		case line == "":
 		case strings.HasPrefix(line, "/"):
@@ -119,7 +119,7 @@ func (r *repl) run(ctx context.Context, sigs <-chan os.Signal) error {
 			r.turn(ctx, line)
 		}
 	}
-	return r.in.Err()
+	return r.in.err
 }
 
 func (r *repl) handleInterrupts(sigs <-chan os.Signal, done <-chan struct{}) {
@@ -272,25 +272,42 @@ func (r *repl) confirm(ctx context.Context, pending []*genai.FunctionCall) []age
 			fmt.Fprintf(r.out, "▸ approved (always): %s\n", callLine(orig))
 			d.Approved = true
 		case ctx.Err() == nil:
-			d.Approved = r.ask(orig)
+			d.Approved = r.ask(ctx, orig)
 		}
 		decisions = append(decisions, d)
 	}
 	return decisions
 }
 
-// ask shows call in full and reads y, n, or a. The end of input rejects.
-func (r *repl) ask(call *genai.FunctionCall) bool {
+// ask shows call in full and reads y, n, or a. Only what is typed after the
+// question counts: the rest of a pasted text must not answer it. The end of
+// input and an interrupt reject.
+func (r *repl) ask(ctx context.Context, call *genai.FunctionCall) bool {
 	r.endLine()
 	fmt.Fprintf(r.out, "? %s\n", describeCall(call))
 	for !r.eof {
+		n, open := r.in.discard()
+		if n > 0 {
+			fmt.Fprintf(r.out, "(ignored %d line(s) entered before this question)\n", n)
+		}
+		if !open {
+			r.eof = true
+			break
+		}
 		fmt.Fprint(r.out, "Allow? [y]es / [n]o / [a]lways: ")
-		if !r.in.Scan() {
+		var line string
+		select {
+		case line, open = <-r.in.lines:
+		case <-ctx.Done():
+			fmt.Fprintln(r.out)
+			return false
+		}
+		if !open {
 			r.eof = true
 			fmt.Fprintln(r.out)
 			break
 		}
-		switch strings.ToLower(strings.TrimSpace(r.in.Text())) {
+		switch strings.ToLower(strings.TrimSpace(line)) {
 		case "y", "yes":
 			return true
 		case "n", "no":
@@ -304,8 +321,9 @@ func (r *repl) ask(call *genai.FunctionCall) bool {
 	return false
 }
 
+// print writes model text, cleaned for the terminal.
 func (r *repl) print(s string) {
-	fmt.Fprint(r.out, s)
+	fmt.Fprint(r.out, termtext.Clean(s))
 	r.midLine = !strings.HasSuffix(s, "\n")
 }
 

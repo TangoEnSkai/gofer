@@ -161,7 +161,8 @@ Unknown keys are rejected so that a typo cannot silently disable a setting.
 ```toml
 model = "gemini-flash-latest"
 
-# Directories whose contents must never be sent to the model.
+# Directories whose contents must never be sent to the model. gofer refuses to
+# start inside one, and its file tools skip them when started above one.
 deny_dirs = ["~/work"]
 
 # GitHub organisations and users whose repositories gofer must never query.
@@ -170,6 +171,10 @@ exclude_owners = ["example-corp"]
 [limits]
 requests_per_minute = 10
 ```
+
+`deny_dirs` does not restrict commands run through the `bash` tool. Those
+commands do not get gofer's API key: `GEMINI_API_KEY` and `GOOGLE_API_KEY` are
+removed from their environment.
 
 `exclude_owners` applies to searches, to every repository the `github` tool or a
 routine asks for, and to responses that turn out to contain such a repository.

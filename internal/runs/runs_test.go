@@ -254,6 +254,23 @@ func TestNoRuns(t *testing.T) {
 	}
 }
 
+func TestGet(t *testing.T) {
+	s := newStore(t)
+	start := time.Date(2026, 9, 26, 9, 0, 0, 0, time.UTC)
+	old := save(t, s, record("pr-digest", start), "old")
+	save(t, s, record("pr-digest", start.Add(time.Hour)), "new")
+
+	rec, digest, err := s.Get("pr-digest", old.ID)
+	if err != nil || rec.ID != old.ID || digest != "old" {
+		t.Errorf("Get = %q, %q, %v; want the older run", rec.ID, digest, err)
+	}
+	for _, id := range []string{"20260101T000000Z", "", "latest", "../pr-digest/" + old.ID} {
+		if _, _, err := s.Get("pr-digest", id); !errors.Is(err, ErrNoRun) {
+			t.Errorf("Get(%q): err = %v, want ErrNoRun", id, err)
+		}
+	}
+}
+
 func TestListIgnoresOtherFiles(t *testing.T) {
 	s := newStore(t)
 	p := save(t, s, record("pr-digest", t0), "d")
@@ -403,5 +420,31 @@ func TestCompareIDs(t *testing.T) {
 	want := []string{"20260926T090000Z", "20260926T090000Z-2", "20260926T090000Z-10", "20260927T000000Z"}
 	if !slices.Equal(ids, want) {
 		t.Errorf("sorted = %v, want %v", ids, want)
+	}
+}
+
+// Failed runs and runs that did not record their items are no basis for a
+// comparison.
+func TestLastDelivered(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	if rec, err := s.LastDelivered("a"); rec != nil || err != nil {
+		t.Errorf("no runs: %v, %v", rec, err)
+	}
+	start := time.Date(2026, 9, 26, 9, 0, 0, 0, time.UTC)
+	save := func(day int, status string, items []Item) {
+		t.Helper()
+		rec := record("a", start.AddDate(0, 0, day))
+		rec.Status, rec.Items = status, items
+		if _, err := s.Save(rec, "d"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(0, StatusOK, []Item{{URL: "old", Category: "fyi"}})
+	save(1, StatusPartial, []Item{}) // an empty digest counts
+	save(2, StatusOK, nil)           // an older version
+	save(3, StatusFailed, nil)
+	rec, err := s.LastDelivered("a")
+	if err != nil || rec == nil || !rec.StartedAt.Equal(start.AddDate(0, 0, 1)) || rec.Items == nil {
+		t.Errorf("LastDelivered = %+v, %v; want the run of day 1", rec, err)
 	}
 }

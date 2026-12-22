@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // describe renders intervals compactly, e.g. "Hour=9 Minute=0 Weekday=1".
@@ -154,5 +155,39 @@ func TestParseScheduleErrors(t *testing.T) {
 				t.Errorf("ParseSchedule(%q) error = %q, want it to contain %q", tt.cron, err, tt.want)
 			}
 		})
+	}
+}
+
+func TestTimes(t *testing.T) {
+	const layout = "2006-01-02 15:04"
+	at := func(s string) time.Time {
+		v, err := time.ParseInLocation(layout, s, time.Local)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	for _, tc := range []struct {
+		cron, from, to string
+		want           []string
+	}{
+		// 2026-10-02 is a Friday. from is inclusive and to is not.
+		{"0 9 * * 1-5", "2026-10-02 09:00", "2026-10-06 09:00", []string{"2026-10-02 09:00", "2026-10-05 09:00"}},
+		{"0 9 * * 1-5", "2026-10-02 09:01", "2026-10-05 09:00", nil},
+		{"30 8,18 * * *", "2026-10-02 12:00", "2026-10-03 12:00", []string{"2026-10-02 18:30", "2026-10-03 08:30"}},
+		{"0 0 31 * *", "2026-08-01 00:00", "2026-11-01 00:00", []string{"2026-08-31 00:00", "2026-10-31 00:00"}},
+		{"*/30 * * * 0", "2026-10-04 22:45", "2026-10-06 00:00", []string{"2026-10-04 23:00", "2026-10-04 23:30"}},
+	} {
+		schedule, err := ParseSchedule(tc.cron)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, v := range Times(schedule, at(tc.from), at(tc.to)) {
+			got = append(got, v.Format(layout))
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s in [%s, %s): %q, want %q", tc.cron, tc.from, tc.to, got, tc.want)
+		}
 	}
 }

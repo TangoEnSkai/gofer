@@ -6,6 +6,8 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/TangoEnSkai/gofer/internal/runs"
+	"github.com/TangoEnSkai/gofer/internal/termtext"
 	"github.com/TangoEnSkai/gofer/internal/tools/gh"
 )
 
@@ -53,6 +55,14 @@ type prInfo struct {
 	Labels []string   `json:"labels,omitempty"`
 	Body   string     `json:"body,omitempty"`
 	Latest []activity `json:"latest,omitempty"`
+}
+
+// signals returns the measured facts of pr for the run record.
+func (pr prInfo) signals() *runs.Signals {
+	return &runs.Signals{
+		CI: pr.CI, Review: pr.Review, Mergeable: pr.Mergeable, MergeState: pr.MergeState, Draft: pr.Draft,
+		DaysSinceActivity: pr.DaysSinceActivity, Inactive: pr.Inactive, StaleLabel: pr.StaleLabel, LastCommentByMe: pr.LastCommentByMe,
+	}
 }
 
 // activity is a comment or review, newest last.
@@ -194,7 +204,8 @@ func trim(s string, n int) string {
 	return strings.TrimSpace(string(r[:n-1])) + "…"
 }
 
-// oneLine collapses runs of whitespace, including newlines, to one space.
+// oneLine collapses runs of whitespace, including newlines, to one space and
+// makes the rest safe to print: digests are read in a terminal.
 func oneLine(s string) string {
-	return strings.Join(strings.Fields(s), " ")
+	return termtext.Clean(strings.Join(strings.Fields(s), " "))
 }

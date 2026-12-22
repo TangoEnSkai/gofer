@@ -19,6 +19,7 @@ import (
 	"google.golang.org/adk/v2/workflow"
 
 	"github.com/TangoEnSkai/gofer/internal/routine"
+	"github.com/TangoEnSkai/gofer/internal/runs"
 	"github.com/TangoEnSkai/gofer/internal/tools/gh"
 )
 
@@ -29,6 +30,8 @@ const Name = "github.my_open_prs"
 const (
 	paramLimit          = "limit"
 	paramStaleAfterDays = "stale_after_days"
+	paramSendPrivate    = "send_private"
+	paramWatchIssues    = "watch_issues"
 
 	defaultLimit          = 50
 	defaultStaleAfterDays = 14
@@ -70,6 +73,10 @@ func (*MyOpenPRs) Validate(with map[string]any) error {
 
 type params struct {
 	limit, staleAfterDays int
+	// sendPrivate lets the judge see pull requests of private repositories
+	// (ADR-0010).
+	sendPrivate bool
+	watch       []issue
 }
 
 func parseParams(with map[string]any) (params, error) {
@@ -88,8 +95,15 @@ func parseParams(with map[string]any) (params, error) {
 			p.limit, err = intParam(k, with[k], 1, gh.MaxSearchLimit)
 		case paramStaleAfterDays:
 			p.staleAfterDays, err = intParam(k, with[k], 1, maxStaleAfterDays)
+		case paramSendPrivate:
+			var ok bool
+			if p.sendPrivate, ok = with[k].(bool); !ok {
+				err = fmt.Errorf("%s must be true or false, got %T %v", k, with[k], with[k])
+			}
+		case paramWatchIssues:
+			p.watch, err = issuesParam(with[k])
 		default:
-			err = fmt.Errorf("unknown parameter %q (want %s or %s)", k, paramLimit, paramStaleAfterDays)
+			err = fmt.Errorf("unknown parameter %q (want %s, %s, %s or %s)", k, paramLimit, paramStaleAfterDays, paramSendPrivate, paramWatchIssues)
 		}
 		errs = append(errs, err)
 	}
@@ -119,7 +133,7 @@ func intParam(key string, v any, lo, hi int) (int, error) {
 
 // Build implements routine.Gatherer:
 //
-//	Start → list_prs → detail (ParallelWorker of pr_detail) → signals → render_prompt
+//	Start → list_prs → follow_up → detail (ParallelWorker of pr_detail) → signals → render_prompt
 func (g *MyOpenPRs) Build(with map[string]any, deps routine.Deps) (routine.Pipeline, error) {
 	p, err := parseParams(with)
 	if err != nil {
@@ -128,9 +142,11 @@ func (g *MyOpenPRs) Build(with map[string]any, deps routine.Deps) (routine.Pipel
 	if g.client == nil {
 		return routine.Pipeline{}, errors.New("github: nil gh client")
 	}
-	r := &run{client: g.client, backoff: g.backoff, params: p, now: deps.Now}
+	r := &run{client: g.client, backoff: g.backoff, params: p, now: deps.Now,
+		previous: deps.Previous, mutes: deps.Mutes, progress: deps.Progress}
 
 	list := workflow.NewFunctionNode("list_prs", r.list, workflow.NodeConfig{})
+	follow := workflow.NewFunctionNode("follow_up", r.follow, workflow.NodeConfig{})
 	fetch := workflow.NewFunctionNode("pr_detail", r.detail, workflow.NodeConfig{})
 	// No RetryConfig: pr_detail retries inside and never fails per item,
 	// because one failure would abort the whole ParallelWorker (ADR-0005).
@@ -142,7 +158,7 @@ func (g *MyOpenPRs) Build(with map[string]any, deps routine.Deps) (routine.Pipel
 	prompt := workflow.NewFunctionNode("render_prompt", r.prompt, workflow.NodeConfig{})
 
 	return routine.Pipeline{
-		Edges:        workflow.Chain(workflow.Start, list, detail, signals, prompt),
+		Edges:        workflow.Chain(workflow.Start, list, follow, detail, signals, prompt),
 		Last:         prompt,
 		Instruction:  instruction,
 		OutputSchema: judgeSchema(),
@@ -158,12 +174,35 @@ type run struct {
 	backoff time.Duration
 	params  params
 	now     func() time.Time
+	// previous is the last delivered run; nil when there is none.
+	previous *runs.Record
+	mutes    []runs.Mute
+	progress func(done, total int) // nil if nobody watches
 
 	mu        sync.Mutex
+	listed    int      // PRs the search found
+	checked   int      // PRs whose details have been fetched, or could not be
 	viewer    string   // login of the gh user; "" if it could not be read
 	truncated bool     // the search returned limit PRs, so older ones were cut
 	date      string   // the run's date, for the digest title
 	gathered  []prInfo // in list order; set by the signals node
+	muted     []prInfo // left out of gathered
+	// public has the URLs of the pull requests known to be in public
+	// repositories. publicErr says why it could not be read.
+	public    map[string]bool
+	publicErr error
+	// done has the pull requests that were merged or closed since the
+	// previous run, watched the issues of watch_issues.
+	done, watched []entry
+	followErrs    []routine.ItemError
+}
+
+// withheld reports whether the judge must not see the pull request at url,
+// because its repository is private or not known to be public (ADR-0010).
+func (r *run) withheld(url string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.params.sendPrivate && !r.public[url]
 }
 
 // fetched is one pull request as gathered: the search result plus whatever
@@ -189,11 +228,31 @@ func (r *run) list(ctx agent.Context, _ any) ([]gh.PR, error) {
 	if gh.IsFatal(err) {
 		return nil, err
 	}
+	// gh does not say whether a found repository is private, so ask for the
+	// public ones. When that fails, all of them count as private.
+	public := map[string]bool{}
+	var publicErr error
+	if !r.params.sendPrivate && len(prs) > 0 {
+		var found []gh.PR
+		found, publicErr = retry(ctx, r.backoff, func() ([]gh.PR, error) {
+			return r.client.SearchMyPublicOpenPRs(ctx, r.params.limit)
+		})
+		if gh.IsFatal(publicErr) {
+			return nil, publicErr
+		}
+		if publicErr == nil {
+			for _, pr := range found {
+				public[pr.URL] = true
+			}
+		}
+	}
 	// Otherwise a missing login is tolerated: every PR's author is the
 	// viewer (the search is --author=@me), and signals falls back to it.
 	r.mu.Lock()
 	r.viewer = login
+	r.listed = len(prs)
 	r.truncated = len(prs) >= r.params.limit
+	r.public, r.publicErr = public, publicErr
 	r.mu.Unlock()
 	if prs == nil {
 		prs = []gh.PR{}
@@ -219,6 +278,7 @@ func viewerLogin(ctx context.Context, c *gh.Client) (string, error) {
 // detail fetches one PR's view and checks. Only an unusable gh is a Go
 // error; any other failure is recorded in the item (ADR-0005).
 func (r *run) detail(ctx agent.Context, pr gh.PR) (fetched, error) {
+	defer r.advance()
 	f := fetched{PR: pr}
 	var errs []string
 	view, err := retry(ctx, r.backoff, func() (*gh.PRDetail, error) {
@@ -247,6 +307,16 @@ func (r *run) detail(ctx agent.Context, pr gh.PR) (fetched, error) {
 	return f, nil
 }
 
+// advance reports that one more PR has been checked.
+func (r *run) advance() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.checked++
+	if r.progress != nil {
+		r.progress(r.checked, r.listed)
+	}
+}
+
 // retry calls f up to attempts times, waiting backoff, then twice that,
 // between tries. Failures that retrying cannot fix (gh unusable, an invalid
 // argument, ctx done) are returned at once.
@@ -270,12 +340,28 @@ func (r *run) signals(_ agent.Context, in []fetched) ([]prInfo, error) {
 	r.mu.Lock()
 	viewer := r.viewer
 	r.mu.Unlock()
-	out := make([]prInfo, len(in))
-	for i, f := range in {
-		out[i] = newPRInfo(f, viewer, now, r.params.staleAfterDays)
+	out := make([]prInfo, 0, len(in))
+	var done []entry
+	var hidden []prInfo
+	for _, f := range in {
+		info := newPRInfo(f, viewer, now, r.params.staleAfterDays)
+		// GitHub's search index lags: it can list a pull request that has
+		// just been merged or closed.
+		if f.View != nil {
+			if e, ok := finished(info, f.View.State); ok {
+				done = append(done, e)
+				continue
+			}
+		}
+		if r.isMuted(f, info, viewer, now) {
+			hidden = append(hidden, info)
+			continue
+		}
+		out = append(out, info)
 	}
 	r.mu.Lock()
-	r.gathered = out
+	r.done = append(r.done, done...)
+	r.gathered, r.muted = out, hidden
 	r.date = now.Format("Mon 2006-01-02")
 	r.mu.Unlock()
 	return out, nil

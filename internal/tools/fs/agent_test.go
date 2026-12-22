@@ -123,7 +123,7 @@ func TestToolsThroughAgent(t *testing.T) {
 func TestToolErrorReachesModel(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "a.txt"), "hello\n")
-	tools, err := ReadOnlyTools(root)
+	tools, err := ReadOnlyTools(root, Options{})
 	if err != nil {
 		t.Fatal(err)
 	}

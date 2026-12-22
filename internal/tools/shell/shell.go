@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -52,6 +53,9 @@ type Options struct {
 	// SkipConfirmation disables the per-call approval prompt. Leave it false
 	// for interactive runs; unattended runs must not register the tool at all.
 	SkipConfirmation bool
+	// HideEnv names environment variables that commands do not get, so that
+	// gofer's own secrets do not end up in output the model reads.
+	HideEnv []string
 }
 
 // Args are the tool arguments.
@@ -93,6 +97,7 @@ type bash struct {
 	maxTimeout time.Duration
 	maxOutput  int
 	grace      time.Duration
+	hideEnv    []string
 }
 
 func newBash(root string, opts Options) (*bash, error) {
@@ -113,6 +118,7 @@ func newBash(root string, opts Options) (*bash, error) {
 		maxTimeout: orDefault(opts.MaxTimeout, DefaultMaxTimeout),
 		maxOutput:  orDefault(opts.MaxOutput, DefaultMaxOutput),
 		grace:      killGrace,
+		hideEnv:    opts.HideEnv,
 	}
 	b.timeout = min(b.timeout, b.maxTimeout)
 	return b, nil
@@ -162,6 +168,10 @@ func (b *bash) run(ctx context.Context, in Args) (Result, error) {
 
 	cmd := exec.Command("/bin/bash", "-c", in.Command)
 	cmd.Dir = b.root
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(b.hideEnv, name)
+	})
 	cmd.Stdout = w
 	cmd.Stderr = w // Stdin stays nil, which is /dev/null.
 	// A new process group lets us kill the command with all its children.
