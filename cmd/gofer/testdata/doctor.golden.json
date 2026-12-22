@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "ok": true,
+  "findings": [
+    {
+      "level": "ok",
+      "check": "config",
+      "message": "/Users/me/.config/gofer/config.toml (not found; using defaults)"
+    },
+    {
+      "level": "ok",
+      "check": "model",
+      "message": "gemini-flash-latest"
+    },
+    {
+      "level": "warn",
+      "check": "credentials",
+      "message": "none: no Gemini API key found; routines work without one, chat and gofer -p do not; set GEMINI_API_KEY, or store it in the Keychain: security add-generic-password -s gofer -a gemini -w"
+    },
+    {
+      "level": "ok",
+      "check": "keychain",
+      "message": "key found (scheduled routines read it)"
+    },
+    {
+      "level": "ok",
+      "check": "workdir",
+      "message": "allowed"
+    },
+    {
+      "level": "ok",
+      "check": "excluded",
+      "message": "no GitHub owners (set exclude_owners in the config file)"
+    },
+    {
+      "level": "ok",
+      "check": "gh",
+      "message": "logged in"
+    },
+    {
+      "level": "ok",
+      "check": "binary",
+      "message": "/opt/homebrew/bin/gofer"
+    },
+    {
+      "level": "ok",
+      "check": "routine",
+      "routine": "pr-digest",
+      "message": "loaded, last exit 0"
+    },
+    {
+      "level": "ok",
+      "check": "routine",
+      "routine": "weekly-review",
+      "message": "not scheduled"
+    }
+  ]
+}

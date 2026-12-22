@@ -242,6 +242,8 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
   address from the run record is only opened if it is the https page of that PR.
 - `gofer routine mute <name> [<pr>] [--days 14]` and `unmute <name> <pr>` keep
   `mutes.json` in this directory; without a PR, `mute` lists them.
+- `run`, `show`, `logs` and `list` take `--output json`
+  ([json-output.md](json-output.md)).
 - `gofer routine stats <name> [--days 7]` lists every scheduled time with the
   run that served it: delivered (`ok`, `partial`), `failed`, or `no run`.
 - A run typed by a person for a name without a spec exits with code 2 and

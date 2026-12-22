@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/TangoEnSkai/gofer/internal/runs"
 	"github.com/TangoEnSkai/gofer/internal/termtext"
 	"github.com/TangoEnSkai/gofer/internal/tools/gh"
 )
@@ -54,6 +55,14 @@ type prInfo struct {
 	Labels []string   `json:"labels,omitempty"`
 	Body   string     `json:"body,omitempty"`
 	Latest []activity `json:"latest,omitempty"`
+}
+
+// signals returns the measured facts of pr for the run record.
+func (pr prInfo) signals() *runs.Signals {
+	return &runs.Signals{
+		CI: pr.CI, Review: pr.Review, Mergeable: pr.Mergeable, MergeState: pr.MergeState, Draft: pr.Draft,
+		DaysSinceActivity: pr.DaysSinceActivity, Inactive: pr.Inactive, StaleLabel: pr.StaleLabel, LastCommentByMe: pr.LastCommentByMe,
+	}
 }
 
 // activity is a comment or review, newest last.

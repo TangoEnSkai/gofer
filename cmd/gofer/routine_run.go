@@ -44,6 +44,9 @@ func newRoutineRunCmd(a *app) *cobra.Command {
 			if opts.bundled && opts.scheduled {
 				return usageError(errors.New("--bundled is for trying a routine and cannot be combined with --scheduled"))
 			}
+			if dryRun && opts.output.json() {
+				return usageError(errors.New("--dry-run has no JSON output"))
+			}
 			if dryRun {
 				return a.routineDryRun(cmd, args[0], opts.bundled)
 			}
@@ -54,6 +57,7 @@ func newRoutineRunCmd(a *app) *cobra.Command {
 	cmd.Flags().BoolVar(&opts.noNotify, "no-notify", false, "do not post a notification")
 	cmd.Flags().BoolVar(&opts.bundled, "bundled", false, "use the spec shipped with gofer; no spec file is needed or written")
 	cmd.Flags().BoolVar(&opts.scheduled, "scheduled", false, "the run was started by launchd: wait for the network, and count it in stats")
+	addOutputFlag(cmd, &opts.output)
 	return cmd
 }
 
@@ -62,6 +66,7 @@ type runOptions struct {
 	noNotify  bool // post no notification
 	bundled   bool // use the spec shipped with gofer
 	scheduled bool // launchd started the run
+	output    format
 }
 
 // routineDryRun prints what the judge would see. It needs no API key, but it
@@ -166,7 +171,8 @@ func (a *app) routineRun(cmd *cobra.Command, name string, opts runOptions) error
 		notifyRun(ctx, env.notifier, o.spec, name, rec, o.res.Digest.Attention, errOut)
 	}
 
-	printErr := a.printDigest(out, digest)
+	rec.ID = paths.ID
+	printErr := a.printRun(out, opts.output, rec, digest)
 	if saveErr == nil {
 		fmt.Fprintf(errOut, "%s: %s in %s · %d model call(s) · %d tokens · %s\n",
 			name, rec.Status, rec.Duration().Round(100*time.Millisecond), rec.ModelCalls, rec.Tokens.Total, paths.Digest)

@@ -5,6 +5,8 @@ import (
 	"io"
 	"os"
 
+	"github.com/TangoEnSkai/gofer/internal/result"
+	"github.com/TangoEnSkai/gofer/internal/runs"
 	"github.com/TangoEnSkai/gofer/internal/termmd"
 )
 
@@ -20,6 +22,14 @@ var digestHeadings = map[string]termmd.Color{
 	"Problems":              termmd.Magenta,
 	"Merged":                termmd.Green,
 	"Targets":               termmd.Cyan,
+}
+
+// printRun prints a run's digest, or the run with its digest as JSON.
+func (a *app) printRun(out io.Writer, f format, rec runs.Record, md string) error {
+	if f.json() {
+		return result.Write(out, result.Digest{Header: result.NewHeader(), Run: rec, Markdown: md})
+	}
+	return a.printDigest(out, md)
 }
 
 // printDigest prints a digest: for a person on a terminal, and as the saved
