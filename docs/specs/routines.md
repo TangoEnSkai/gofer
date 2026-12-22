@@ -192,7 +192,8 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
     is a safe file name), with a `-N` suffix if that second is taken.
   - `latest.md` — copy of the newest digest
 - Keep the newest 60 runs per routine.
-- `gofer routine logs <name> [-n 5]`, `gofer routine show <name>` (prints `latest.md`).
+- `gofer routine logs <name> [-n 5]` lists runs with their local start time;
+  `gofer routine show <name> [<run-id>]` prints the newest digest, or that run's.
 - `gofer routine stats <name> [--days 7]` lists every scheduled time with the
   run that served it: delivered (`ok`, `partial`), `failed`, or `no run`.
 - A run typed by a person for a name without a spec exits with code 2 and
@@ -203,7 +204,8 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
   PR needs action, when one is newly at risk of going stale, when one was
   merged or closed in somebody else's repository, or when a watched issue has
   news. The same stale PR does not notify every day. A signals-only digest adds
-  `signals only, no model` to the body.
+  `signals only, no model` to the body. The body ends with the command that
+  shows the digest, because such a notification cannot be clicked.
 
 ## 7. S1 acceptance (#25)
 
