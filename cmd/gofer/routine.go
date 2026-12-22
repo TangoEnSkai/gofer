@@ -95,7 +95,8 @@ func newRoutineCmd(a *app) *cobra.Command {
 		Long: "A routine is a YAML spec in $XDG_CONFIG_HOME/gofer/routines (default\n" +
 			"~/.config/gofer/routines). `add` schedules it as a launchd agent; each run gathers\n" +
 			"data in Go, makes one model call to judge it, saves a digest and a run record\n" +
-			"under ~/.local/state/gofer/runs/<name>/, and may post a macOS notification.",
+			"under ~/.local/state/gofer/runs/<name>/, and may post a macOS notification.\n" +
+			"Without a usable model it delivers a signals-only digest.",
 		Example: "  gofer routine add pr-digest --from-bundled\n" +
 			"  gofer routine run pr-digest --dry-run\n" +
 			"  gofer routine show pr-digest",
@@ -223,7 +224,7 @@ func (a *app) routineAdd(cmd *cobra.Command, name string, fromBundled, force boo
 		fmt.Fprintf(errOut, "gofer: warning: %s is a versioned path that the next upgrade removes; add the routine again from the package manager's symlink (e.g. /opt/homebrew/bin/gofer)\n", exe)
 	}
 	if _, err := env.keychain(ctx); err != nil {
-		fmt.Fprintf(errOut, "gofer: warning: scheduled runs read the API key from the Keychain, and it has none (%v); store it with: security add-generic-password -s %s -a %s -w\n",
+		fmt.Fprintf(errOut, "gofer: warning: scheduled runs read the API key from the Keychain, and it has none (%v), so they will deliver signals-only digests; store one with: security add-generic-password -s %s -a %s -w\n",
 			err, credentials.KeychainService, credentials.KeychainAccount)
 	}
 	return nil
@@ -449,8 +450,13 @@ func routineLogs(cmd *cobra.Command, name string, n int) error {
 		result := notify.Summary(r.Counts)
 		if r.Status == runs.StatusFailed {
 			result = firstLine(r.Error)
-		} else if len(r.ItemErrors) > 0 {
-			result += fmt.Sprintf(" (%d item errors)", len(r.ItemErrors))
+		} else {
+			if len(r.ItemErrors) > 0 {
+				result += fmt.Sprintf(" (%d item errors)", len(r.ItemErrors))
+			}
+			if r.Fallback != "" {
+				result += " (signals only)"
+			}
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\n", r.ID, r.Status, r.Duration().Round(100*time.Millisecond), r.ModelCalls, r.Tokens.Total, result)
 	}

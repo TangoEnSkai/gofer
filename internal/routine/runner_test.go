@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"iter"
 	"reflect"
 	"slices"
 	"strings"
@@ -128,6 +129,11 @@ func (g *fakeGatherer) Build(with map[string]any, deps Deps) (Pipeline, error) {
 				d.Markdown += "- " + it.ID + ": " + it.Category + "\n"
 			}
 			return d, nil
+		},
+		Fallback: func(reason string) (Digest, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			return Digest{Headline: "signals only", Markdown: reason + ": " + strings.Join(gathered, ",")}, nil
 		},
 	}
 	if g.edit != nil {
@@ -307,6 +313,101 @@ func TestRunBadJudgeOutput(t *testing.T) {
 	}
 }
 
+// Without a model, or when the model call fails, the run still delivers what
+// it gathered (ADR-0008).
+func TestRunFallsBackWithoutModel(t *testing.T) {
+	down := func(*model.LLMRequest) (*model.LLMResponse, error) {
+		return nil, errors.New("Error 429, Message: You exceeded your current quota,\n  Status: RESOURCE_EXHAUSTED")
+	}
+	for name, tc := range map[string]struct {
+		m         *llmtest.Scripted
+		noModel   string
+		reason    string
+		wantCalls int
+	}{
+		"no key":       {noModel: "no Gemini API key found", reason: "no Gemini API key found"},
+		"no key wins":  {m: llmtest.New(), noModel: "no Gemini API key found", reason: "no Gemini API key found"},
+		"quota is out": {m: llmtest.New(down), reason: "the model call failed: Error 429, Message: You exceeded your current quota, Status: RESOURCE_EXHAUSTED", wantCalls: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			reg, spec := testSetup(t, &fakeGatherer{})
+			opts := testOptions()
+			opts.NoModel = tc.noModel
+			var m model.LLM
+			if tc.m != nil {
+				m = tc.m
+			}
+			res, err := Run(context.Background(), spec, reg, m, opts)
+			if err != nil {
+				t.Fatalf("Run: %v", err)
+			}
+			if res.Fallback != tc.reason || res.Digest.Markdown != tc.reason+": a,b" {
+				t.Errorf("Fallback = %q, digest = %q; want reason %q and items a,b", res.Fallback, res.Digest.Markdown, tc.reason)
+			}
+			if res.ModelCalls != tc.wantCalls || res.Judged != nil || res.Prompt != wantPrompt {
+				t.Errorf("ModelCalls = %d, Judged = %s, Prompt = %q", res.ModelCalls, res.Judged, res.Prompt)
+			}
+			if tc.m != nil && len(tc.m.Requests()) != tc.wantCalls {
+				t.Errorf("model got %d requests, want %d", len(tc.m.Requests()), tc.wantCalls)
+			}
+		})
+	}
+}
+
+// The fallback covers an unavailable model, nothing else: a failed gather, a
+// cancelled run and a failing Fallback are errors.
+func TestRunDoesNotFallBack(t *testing.T) {
+	t.Run("gather failure", func(t *testing.T) {
+		reg, spec := testSetup(t, &fakeGatherer{})
+		spec.With = map[string]any{"fail": true}
+		opts := testOptions()
+		opts.NoModel = "no key"
+		if res, err := Run(context.Background(), spec, reg, nil, opts); err == nil || res.Fallback != "" {
+			t.Errorf("Run = %+v, %v; want the gather error", res, err)
+		}
+	})
+	t.Run("cancelled", func(t *testing.T) {
+		reg, spec := testSetup(t, &fakeGatherer{})
+		ctx, cancel := context.WithCancel(context.Background())
+		m := llmtest.New(func(*model.LLMRequest) (*model.LLMResponse, error) {
+			cancel()
+			return nil, ctx.Err()
+		})
+		if res, err := Run(ctx, spec, reg, m, testOptions()); err == nil || res.Fallback != "" {
+			t.Errorf("Run = %+v, %v; want a cancellation error", res, err)
+		}
+	})
+	t.Run("fallback error", func(t *testing.T) {
+		reg, spec := testSetup(t, &fakeGatherer{edit: func(p *Pipeline) {
+			p.Fallback = func(string) (Digest, error) { return Digest{}, errors.New("boom") }
+		}})
+		opts := testOptions()
+		opts.NoModel = "no key"
+		if _, err := Run(context.Background(), spec, reg, nil, opts); err == nil || !strings.Contains(err.Error(), "without a model: boom") {
+			t.Errorf("err = %v", err)
+		}
+	})
+}
+
+// hangingModel answers only when its context ends.
+type hangingModel struct{ model.LLM }
+
+func (hangingModel) GenerateContent(ctx context.Context, _ *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {
+	return func(yield func(*model.LLMResponse, error) bool) {
+		<-ctx.Done()
+		yield(nil, ctx.Err())
+	}
+}
+
+func TestJudgeModelTimesOut(t *testing.T) {
+	jm := &judgeModel{LLM: hangingModel{}, timeout: time.Millisecond}
+	for range jm.GenerateContent(context.Background(), &model.LLMRequest{}, false) {
+	}
+	if err := jm.unavailable(); !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("unavailable = %v, want a deadline error", err)
+	}
+}
+
 func TestExcerptIsShort(t *testing.T) {
 	long := strings.Repeat("x", 1000)
 	if got := excerpt(long); len(got) > 210 || !strings.HasSuffix(got, "...") {
@@ -373,6 +474,7 @@ func TestRunErrors(t *testing.T) {
 		{name: "no last node", g: &fakeGatherer{edit: func(p *Pipeline) { p.Last = nil }}, wantErr: "last node"},
 		{name: "no schema", g: &fakeGatherer{edit: func(p *Pipeline) { p.OutputSchema = nil }}, wantErr: "output schema"},
 		{name: "no render", g: &fakeGatherer{edit: func(p *Pipeline) { p.Render = nil }}, wantErr: "Render"},
+		{name: "no fallback", g: &fakeGatherer{edit: func(p *Pipeline) { p.Fallback = nil }}, wantErr: "Fallback"},
 		{name: "no instruction", g: &fakeGatherer{edit: func(p *Pipeline) { p.Instruction = " " }}, wantErr: "instruction"},
 		{name: "reserved node name", g: &fakeGatherer{edit: func(p *Pipeline) {
 			n := workflow.NewFunctionNode(judgeNode, func(_ agent.Context, in string) (string, error) { return in, nil }, workflow.NodeConfig{})
@@ -421,6 +523,9 @@ func TestJudgeModelAllowsOneCall(t *testing.T) {
 	}
 	if second == nil || !strings.Contains(second.Error(), "second model call") {
 		t.Errorf("second call error = %v", second)
+	}
+	if err := jm.unavailable(); err != nil {
+		t.Errorf("unavailable = %v: a second call is the judge's fault, not an outage", err)
 	}
 	if calls, _, text := jm.result(); calls != 1 || text != `{"a":1}` {
 		t.Errorf("result = %d, %q; want 1, first reply", calls, text)

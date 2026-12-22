@@ -147,6 +147,7 @@ func (g *MyOpenPRs) Build(with map[string]any, deps routine.Deps) (routine.Pipel
 		Instruction:  instruction,
 		OutputSchema: judgeSchema(),
 		Render:       r.render,
+		Fallback:     r.fallback,
 	}, nil
 }
 

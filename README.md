@@ -41,6 +41,9 @@ security add-generic-password -s gofer -a gemini -w   # prompts for the key
 gofer doctor                                          # shows where the key was found, never the key
 ```
 
+Routines also run without a key: fixed rules then sort what was gathered, and
+the digest says that no model was used.
+
 ### Config file
 
 Optional, at `~/.config/gofer/config.toml` (or `$XDG_CONFIG_HOME/gofer/config.toml`).

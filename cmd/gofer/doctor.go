@@ -29,8 +29,9 @@ func newDoctorCmd(a *app) *cobra.Command {
 			"(never the key itself), whether the working directory is allowed, and whether\n" +
 			"gh is logged in. For scheduled routines it checks that the key is in the\n" +
 			"Keychain, that the gofer binary is at a stable path, and each routine's launchd\n" +
-			"state and last exit code. It exits non-zero when the config is invalid, no key\n" +
-			"is found, or routines are scheduled but the Keychain has no key.",
+			"state and last exit code. Routines without a key in the Keychain still run, but\n" +
+			"deliver signals-only digests. Doctor exits non-zero when the config is invalid or\n" +
+			"no key is found.",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			return a.doctor(cmd.Context(), cmd.OutOrStdout())
@@ -81,7 +82,7 @@ func (a *app) doctor(ctx context.Context, w io.Writer) error {
 	if inKeychain {
 		row("keychain", "key found (scheduled routines read it)")
 	} else {
-		row("keychain", fmt.Sprintf("no key; scheduled routines need one: security add-generic-password -s %s -a %s -w",
+		row("keychain", fmt.Sprintf("no key; scheduled routines deliver signals-only digests; store one with: security add-generic-password -s %s -a %s -w",
 			credentials.KeychainService, credentials.KeychainAccount))
 	}
 
@@ -121,14 +122,8 @@ func (a *app) doctor(ctx context.Context, w io.Writer) error {
 	} else if len(names) == 0 {
 		row("routines", "none")
 	}
-	scheduled := false
 	for _, name := range names {
-		state := launchdState(ctx, env.launchd, name)
-		scheduled = scheduled || state != "not scheduled"
-		row("routine", name+": "+state)
-	}
-	if scheduled && !inKeychain {
-		problems = append(problems, "routines are scheduled but the Keychain has no API key")
+		row("routine", name+": "+launchdState(ctx, env.launchd, name))
 	}
 
 	if len(problems) > 0 {

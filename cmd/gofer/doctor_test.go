@@ -64,15 +64,16 @@ func TestDoctorRoutines(t *testing.T) {
 		"routine      pr-digest: loaded, last exit 0",
 	)
 
-	// Scheduled routines cannot read GEMINI_API_KEY from the shell.
+	// Scheduled routines cannot read GEMINI_API_KEY from the shell, but they
+	// still run without a key (ADR-0008), so that is not a problem.
 	f.env.keychain = func(context.Context) (credentials.Credential, error) {
 		return credentials.Credential{}, credentials.ErrNotFound
 	}
 	stdout, stderr, code := executeEnv(t, a, f.env, "doctor")
-	if code != exitFailure || !strings.Contains(stderr, "routines are scheduled but the Keychain has no API key") {
-		t.Errorf("no Keychain key: exit code = %d, stderr = %q", code, stderr)
+	if code != 0 {
+		t.Errorf("no Keychain key: exit code = %d, stderr = %q; want 0", code, stderr)
 	}
-	assertRows(t, stdout, "keychain     no key; scheduled routines need one: security add-generic-password -s gofer -a gemini -w")
+	assertRows(t, stdout, "keychain     no key; scheduled routines deliver signals-only digests; store one with: security add-generic-password -s gofer -a gemini -w")
 }
 
 func TestDoctorKeychainSource(t *testing.T) {

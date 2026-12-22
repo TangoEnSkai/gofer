@@ -50,13 +50,16 @@ var (
 
 // Record describes one routine run. It is stored as <id>.json.
 type Record struct {
-	Routine    string         `json:"routine"`
-	ID         string         `json:"id"`
-	StartedAt  time.Time      `json:"started_at"`
-	FinishedAt time.Time      `json:"finished_at"`
-	Status     string         `json:"status"`
-	Model      string         `json:"model,omitempty"`
-	ModelCalls int            `json:"model_calls"`
+	Routine    string    `json:"routine"`
+	ID         string    `json:"id"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at"`
+	Status     string    `json:"status"`
+	Model      string    `json:"model,omitempty"`
+	ModelCalls int       `json:"model_calls"`
+	// Fallback says why the digest was made without the model (ADR-0008).
+	// Such a run is partial.
+	Fallback   string         `json:"fallback,omitempty"`
 	Tokens     Tokens         `json:"tokens"`
 	Counts     map[string]int `json:"counts,omitempty"`
 	Headline   string         `json:"headline,omitempty"`
