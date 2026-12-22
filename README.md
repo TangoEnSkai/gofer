@@ -202,6 +202,7 @@ the `bash` tool: read each one before you confirm it, and remember that
 - [Roadmap](docs/roadmap.md): goals, dates, and what decides whether they are met
 - [The chores gofer is built for](docs/toil-tasks.md)
 - [System design](docs/design.md) and [decision records](docs/decisions/README.md)
+- [Contributing](CONTRIBUTING.md), and [how a release is made](docs/releasing.md)
 - [Milestones](https://github.com/TangoEnSkai/gofer/milestones) and [open issues](https://github.com/TangoEnSkai/gofer/issues)
 
 To work on gofer itself, clone the repository and run `make test`. The tests use
