@@ -93,6 +93,8 @@ func newSessionsCmd() *cobra.Command {
 			"~/.local/state/gofer/sessions.db) and deletes sessions not used for 30 days.\n" +
 			"Resume one with gofer --continue (the latest in the current directory) or\n" +
 			"gofer --resume <id>.",
+		Args: noArgs,
+		RunE: showHelp,
 	}
 	var all bool
 	list := &cobra.Command{
