@@ -1,6 +1,6 @@
 # ADR-0007: Gatherers are Go code; the judge has no tools in v0.1.0
 
-- Status: Accepted
+- Status: Accepted · fallback without a judge added by [ADR-0008](0008-signals-only-digest.md)
 - Date: 2026-09-26
 - Spec: [routines.md](../specs/routines.md)
 
