@@ -18,6 +18,8 @@ var digestHeadings = map[string]termmd.Color{
 	"Ready to merge":        termmd.Green,
 	"Waiting on maintainer": termmd.Blue,
 	"Problems":              termmd.Magenta,
+	"Merged":                termmd.Green,
+	"Targets":               termmd.Cyan,
 }
 
 // printDigest prints a digest: for a person on a terminal, and as the saved

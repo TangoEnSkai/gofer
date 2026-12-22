@@ -93,8 +93,11 @@ func (e routineEnv) github(cfg config.Config) *gh.Client {
 // registry returns the registered gatherers.
 func (e routineEnv) registry(cfg config.Config) (*routine.Registry, error) {
 	var reg routine.Registry
-	if err := reg.Register(github.New(e.github(cfg))); err != nil {
-		return nil, err
+	client := e.github(cfg)
+	for _, g := range []routine.Gatherer{github.New(client), github.NewWeek(client)} {
+		if err := reg.Register(g); err != nil {
+			return nil, err
+		}
 	}
 	return &reg, nil
 }

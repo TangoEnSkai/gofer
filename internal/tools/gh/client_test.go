@@ -522,3 +522,29 @@ func TestExecRunner(t *testing.T) {
 		}
 	})
 }
+
+func TestSearchMyPRs(t *testing.T) {
+	c, f := newFake([]byte(`[
+ {"number":1,"title":"a","url":"https://github.com/octo/a/pull/1","repository":{"nameWithOwner":"octo/a"},"isDraft":false,"updatedAt":"2026-09-25T09:00:00Z","state":"merged","createdAt":"2026-09-24T09:00:00Z","closedAt":"2026-09-25T09:00:00Z"},
+ {"number":2,"title":"b","url":"https://github.com/octo/a/pull/2","repository":{"nameWithOwner":"octo/a"},"isDraft":false,"updatedAt":"2026-09-25T09:00:00Z","state":"open","createdAt":"2026-09-24T09:00:00Z","closedAt":"0001-01-01T00:00:00Z"}]`), nil)
+	since := time.Date(2026, 9, 20, 9, 0, 0, 0, time.FixedZone("JST", 9*3600))
+	prs, err := c.Excluding("Secret-Corp").SearchMyPRs(context.Background(), MyPRQuery{
+		CreatedSince: since, ClosedSince: since, MergedSince: since, Repo: "octo/a", PublicOnly: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantArgs(t, f, "search", "prs", "--author=@me", "--sort=updated", "--order=desc", "--limit=1000",
+		"--json=number,title,url,repository,isDraft,updatedAt,state,author,createdAt,closedAt",
+		"--created=>=2026-09-20T00:00:00Z", "--closed=>=2026-09-20T00:00:00Z", "--merged-at=>=2026-09-20T00:00:00Z",
+		"--repo=octo/a", "--visibility=public", "--", "-org:secret-corp")
+	if len(prs) != 2 || prs[0].State != "MERGED" || prs[0].ClosedAt.Sub(prs[0].CreatedAt) != 24*time.Hour ||
+		prs[1].State != "OPEN" || !prs[1].ClosedAt.IsZero() {
+		t.Errorf("prs = %+v", prs)
+	}
+	for _, repo := range []string{"secret-corp/x", "--author=x", "a/b/c"} {
+		if _, err := c.Excluding("Secret-Corp").SearchMyPRs(context.Background(), MyPRQuery{Repo: repo}); !errors.Is(err, ErrInvalidArgument) {
+			t.Errorf("repo %q: err = %v, want ErrInvalidArgument", repo, err)
+		}
+	}
+}
