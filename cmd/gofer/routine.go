@@ -120,7 +120,7 @@ func newRoutineCmd(a *app) *cobra.Command {
 		newRoutineRemoveCmd(),
 		newRoutineRunCmd(a),
 		newRoutineLogsCmd(),
-		newRoutineShowCmd(),
+		newRoutineShowCmd(a),
 		newRoutineStatsCmd(),
 	)
 	return cmd
@@ -516,12 +516,14 @@ func routineLogs(cmd *cobra.Command, name string, n int) error {
 	return tw.Flush()
 }
 
-func newRoutineShowCmd() *cobra.Command {
+func newRoutineShowCmd(a *app) *cobra.Command {
 	return &cobra.Command{
 		Use:   "show <name> [run-id]",
 		Short: "Print a routine's latest digest, or an older one",
 		Long: "Show prints the digest of a routine's newest run. With a run ID, which `gofer\n" +
-			"routine logs` lists, it prints the digest of that run.",
+			"routine logs` lists, it prints the digest of that run.\n\n" +
+			"On a terminal the digest has colours and links. Piped or redirected, it is the\n" +
+			"Markdown that gofer saved.",
 		Example: "  gofer routine show pr-digest\n  gofer routine show pr-digest 20260926T090000Z",
 		Args: func(cmd *cobra.Command, args []string) error {
 			if len(args) == 2 {
@@ -538,8 +540,7 @@ func newRoutineShowCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprint(cmd.OutOrStdout(), digest)
-			return err
+			return a.printDigest(cmd.OutOrStdout(), digest)
 		},
 	}
 }

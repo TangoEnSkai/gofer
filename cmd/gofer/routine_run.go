@@ -146,7 +146,7 @@ func (a *app) routineRun(cmd *cobra.Command, name string, opts runOptions) error
 		notifyRun(ctx, env.notifier, o.spec, name, rec, o.res.Digest.Attention, errOut)
 	}
 
-	fmt.Fprint(out, digest)
+	printErr := a.printDigest(out, digest)
 	if saveErr == nil {
 		fmt.Fprintf(errOut, "%s: %s in %s · %d model call(s) · %d tokens · %s\n",
 			name, rec.Status, rec.Duration().Round(100*time.Millisecond), rec.ModelCalls, rec.Tokens.Total, paths.Digest)
@@ -157,7 +157,7 @@ func (a *app) routineRun(cmd *cobra.Command, name string, opts runOptions) error
 			fmt.Fprintf(errOut, "gofer: to have the model judge it, %s\n", keyHint)
 		}
 	}
-	return errors.Join(o.err, saveErr)
+	return errors.Join(o.err, saveErr, printErr)
 }
 
 // outcome is the result of executing a routine, successful or not.
