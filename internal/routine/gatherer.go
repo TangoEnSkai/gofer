@@ -10,6 +10,8 @@ import (
 
 	"google.golang.org/adk/v2/workflow"
 	"google.golang.org/genai"
+
+	"github.com/TangoEnSkai/gofer/internal/runs"
 )
 
 // Gatherer builds the deterministic part of a routine (ADR-0007).
@@ -59,6 +61,9 @@ const (
 type Deps struct {
 	// Clock returns the current time; nil means time.Now.
 	Clock func() time.Time
+	// Previous is the last run of the routine that delivered a digest, for
+	// gatherers that report what has changed; nil when there is none.
+	Previous *runs.Record
 }
 
 // Now returns the current time from d.Clock or time.Now.
@@ -76,6 +81,11 @@ type Digest struct {
 	Markdown string
 	// Counts maps an item category to its number of items.
 	Counts map[string]int
+	// Items is what the digest lists, for the run record. It is not nil.
+	Items []runs.Item
+	// Attention is true when the digest has something to do or something new,
+	// so that the on-action policy should notify.
+	Attention bool
 	// ItemErrors lists items that could not be gathered or judged.
 	ItemErrors []ItemError
 }

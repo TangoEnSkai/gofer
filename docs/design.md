@@ -143,7 +143,7 @@ gatherer: github.my_open_prs # registered Go gatherer, no templating (ADR-0007)
 with: { limit: 50 }
 prompt: |                    # optional extra guidance for the single judge step
   Prioritise PRs in databricks/* repos.
-notify: always               # always | on-failure | never
+notify: always               # always | on-failure | on-action | never
 ```
 
 Full specification: [specs/routines.md](specs/routines.md).

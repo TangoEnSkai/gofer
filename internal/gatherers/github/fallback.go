@@ -19,6 +19,7 @@ func (r *run) fallback(reason string) (routine.Digest, error) {
 		cat, e := classify(pr)
 		groups[cat] = append(groups[cat], e)
 	}
+	r.followed(groups)
 	d.Headline = signalsHeadline(groups)
 	r.finish(&d, groups, []string{fmt.Sprintf("**Signals only: no model was used** (%s). Fixed rules sorted this list and nobody read the comments, so a question to you can be missed.",
 		strings.TrimSuffix(oneLine(reason), "."))})
@@ -29,6 +30,31 @@ func (r *run) fallback(reason string) (routine.Digest, error) {
 // signals decide, with the deciding facts and a next step. It cannot tell
 // whether a comment asks for something, so it points out who spoke last.
 func classify(pr prInfo) (string, entry) {
+	cat, e := classifySignals(pr)
+	if s := spoke(pr); s != "" {
+		if cat == waitingOnMaintainer && pr.Review != "approved" {
+			e.reason = s // rather than "waiting for an answer"
+		} else {
+			e.reason += " " + s
+		}
+		if e.nextAction == "" {
+			e.nextAction = "Check whether it needs a reply."
+		}
+	}
+	return cat, e
+}
+
+// spoke names the last speaker when that is not the viewer.
+func spoke(pr prInfo) string {
+	n := len(pr.Latest)
+	if n == 0 || pr.Latest[n-1].ByMe {
+		return ""
+	}
+	last := pr.Latest[n-1]
+	return fmt.Sprintf("Last %s by %s on %s.", last.Kind, oneLine(last.By), last.On)
+}
+
+func classifySignals(pr prInfo) (string, entry) {
 	e := entry{pr: pr}
 	var facts, steps []string
 	add := func(cond bool, fact, step string) {
@@ -58,17 +84,16 @@ func classify(pr prInfo) (string, entry) {
 	case pr.Draft:
 		e.reason = "Draft."
 		return fyi, e
+	case pr.Review == "approved" && (pr.CI == "passing" || pr.CI == "none") && pr.MergeState == "blocked":
+		e.reason = "Approved, but GitHub blocks the merge: a required review or check is missing, or only a maintainer may merge."
+		e.nextAction = "Ask a maintainer to merge it."
+		return waitingOnMaintainer, e
 	case pr.Review == "approved" && (pr.CI == "passing" || pr.CI == "none") && pr.Mergeable != "conflicting":
 		e.reason = "Approved, and no check is failing."
 		e.nextAction = "Merge it, or ask a maintainer to."
 		return readyToMerge, e
 	}
 	e.reason = "Waiting for a review or an answer."
-	if n := len(pr.Latest); n > 0 && !pr.Latest[n-1].ByMe {
-		last := pr.Latest[n-1]
-		e.reason = fmt.Sprintf("Last %s by %s on %s.", last.Kind, last.By, last.On)
-		e.nextAction = "Check whether it needs a reply."
-	}
 	return waitingOnMaintainer, e
 }
 
@@ -90,6 +115,10 @@ func signalsHeadline(groups map[string][]entry) string {
 	switch {
 	case len(groups[needsAction]) > 0:
 		return count(needsAction, "needs action", "need action")
+	case len(groups[closed]) > 0:
+		return count(closed, "was closed without merging", "were closed without merging")
+	case len(groups[merged]) > 0:
+		return count(merged, "was merged", "were merged")
 	case len(groups[staleRisk]) > 0:
 		return count(staleRisk, "may go stale", "may go stale")
 	case len(groups[readyToMerge]) > 0:

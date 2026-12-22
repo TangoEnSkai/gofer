@@ -111,7 +111,11 @@ func (a *app) routineRun(cmd *cobra.Command, name string, noNotify, scheduled bo
 	}
 
 	started, t0 := env.now(), time.Now()
-	o := a.execRoutine(ctx, env, name, scheduled, errOut)
+	previous, err := store.LastDelivered(name)
+	if err != nil {
+		fmt.Fprintf(errOut, "gofer: warning: the digest will not show what has changed: %v\n", err)
+	}
+	o := a.execRoutine(ctx, env, name, previous, scheduled, errOut)
 	stopped := ctx.Err() != nil && o.err != nil
 	if stopped {
 		o.err = fmt.Errorf("the run was stopped (%w): %w", context.Cause(ctx), o.err)
@@ -134,7 +138,7 @@ func (a *app) routineRun(cmd *cobra.Command, name string, noNotify, scheduled bo
 	}
 	// Whoever stopped the run knows about it, or is logging out.
 	if !noNotify && !stopped {
-		notifyRun(ctx, env.notifier, o.spec, name, rec, errOut)
+		notifyRun(ctx, env.notifier, o.spec, name, rec, o.res.Digest.Attention, errOut)
 	}
 
 	fmt.Fprint(out, digest)
@@ -164,7 +168,7 @@ type outcome struct {
 // and runs the routine. Without an API key the routine runs without a model
 // (ADR-0008). Config problems are usage errors (exit code 2), as for the
 // other commands. A scheduled run first waits for GitHub.
-func (a *app) execRoutine(ctx context.Context, env routineEnv, name string, scheduled bool, errOut io.Writer) (o outcome) {
+func (a *app) execRoutine(ctx context.Context, env routineEnv, name string, previous *runs.Record, scheduled bool, errOut io.Writer) (o outcome) {
 	cfg, err := a.loadConfig()
 	if err != nil {
 		o.err = usageError(err)
@@ -190,7 +194,7 @@ func (a *app) execRoutine(ctx context.Context, env routineEnv, name string, sche
 	if scheduled {
 		waitForGitHub(ctx, env.github(cfg), env.wait, env.poll, errOut)
 	}
-	opts := routine.RunOptions{Deps: routine.Deps{Clock: env.now}}
+	opts := routine.RunOptions{Deps: routine.Deps{Clock: env.now, Previous: previous}}
 	var m model.LLM
 	if cred, err := a.resolveCredential(ctx); err != nil {
 		o.noKey, opts.NoModel = true, err.Error()
@@ -230,6 +234,7 @@ func (o outcome) record(name string, started, finished time.Time) runs.Record {
 		Fallback:   o.res.Fallback,
 		Counts:     d.Counts,
 		Headline:   d.Headline,
+		Items:      d.Items,
 		Version:    version,
 	}
 	if u := o.res.Usage; u != nil {
@@ -260,14 +265,14 @@ func failureDigest(name string, started time.Time, err error) string {
 // notifyRun posts a notification when the routine's policy asks for one. A
 // routine whose spec could not be loaded uses the default policy, on-action,
 // which notifies on failure. A notifier error is only a warning.
-func notifyRun(ctx context.Context, n notify.Notifier, spec *routine.Spec, name string, rec runs.Record, errOut io.Writer) {
+func notifyRun(ctx context.Context, n notify.Notifier, spec *routine.Spec, name string, rec runs.Record, attention bool, errOut io.Writer) {
 	policy := notify.OnAction
 	if spec != nil {
 		if p, err := notify.ParsePolicy(string(spec.Notify)); err == nil {
 			policy = p
 		}
 	}
-	if !notify.ShouldNotify(policy, rec.Status, rec.Counts) {
+	if !notify.ShouldNotify(policy, rec.Status, attention) {
 		return
 	}
 	msg := notify.Notification{Title: "gofer · " + name, Subtitle: rec.Headline, Body: notify.Summary(rec.Counts)}

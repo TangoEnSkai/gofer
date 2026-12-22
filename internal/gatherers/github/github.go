@@ -19,6 +19,7 @@ import (
 	"google.golang.org/adk/v2/workflow"
 
 	"github.com/TangoEnSkai/gofer/internal/routine"
+	"github.com/TangoEnSkai/gofer/internal/runs"
 	"github.com/TangoEnSkai/gofer/internal/tools/gh"
 )
 
@@ -30,6 +31,7 @@ const (
 	paramLimit          = "limit"
 	paramStaleAfterDays = "stale_after_days"
 	paramSendPrivate    = "send_private"
+	paramWatchIssues    = "watch_issues"
 
 	defaultLimit          = 50
 	defaultStaleAfterDays = 14
@@ -74,6 +76,7 @@ type params struct {
 	// sendPrivate lets the judge see pull requests of private repositories
 	// (ADR-0010).
 	sendPrivate bool
+	watch       []issue
 }
 
 func parseParams(with map[string]any) (params, error) {
@@ -97,8 +100,10 @@ func parseParams(with map[string]any) (params, error) {
 			if p.sendPrivate, ok = with[k].(bool); !ok {
 				err = fmt.Errorf("%s must be true or false, got %T %v", k, with[k], with[k])
 			}
+		case paramWatchIssues:
+			p.watch, err = issuesParam(with[k])
 		default:
-			err = fmt.Errorf("unknown parameter %q (want %s, %s or %s)", k, paramLimit, paramStaleAfterDays, paramSendPrivate)
+			err = fmt.Errorf("unknown parameter %q (want %s, %s, %s or %s)", k, paramLimit, paramStaleAfterDays, paramSendPrivate, paramWatchIssues)
 		}
 		errs = append(errs, err)
 	}
@@ -128,7 +133,7 @@ func intParam(key string, v any, lo, hi int) (int, error) {
 
 // Build implements routine.Gatherer:
 //
-//	Start → list_prs → detail (ParallelWorker of pr_detail) → signals → render_prompt
+//	Start → list_prs → follow_up → detail (ParallelWorker of pr_detail) → signals → render_prompt
 func (g *MyOpenPRs) Build(with map[string]any, deps routine.Deps) (routine.Pipeline, error) {
 	p, err := parseParams(with)
 	if err != nil {
@@ -137,9 +142,10 @@ func (g *MyOpenPRs) Build(with map[string]any, deps routine.Deps) (routine.Pipel
 	if g.client == nil {
 		return routine.Pipeline{}, errors.New("github: nil gh client")
 	}
-	r := &run{client: g.client, backoff: g.backoff, params: p, now: deps.Now}
+	r := &run{client: g.client, backoff: g.backoff, params: p, now: deps.Now, previous: deps.Previous}
 
 	list := workflow.NewFunctionNode("list_prs", r.list, workflow.NodeConfig{})
+	follow := workflow.NewFunctionNode("follow_up", r.follow, workflow.NodeConfig{})
 	fetch := workflow.NewFunctionNode("pr_detail", r.detail, workflow.NodeConfig{})
 	// No RetryConfig: pr_detail retries inside and never fails per item,
 	// because one failure would abort the whole ParallelWorker (ADR-0005).
@@ -151,7 +157,7 @@ func (g *MyOpenPRs) Build(with map[string]any, deps routine.Deps) (routine.Pipel
 	prompt := workflow.NewFunctionNode("render_prompt", r.prompt, workflow.NodeConfig{})
 
 	return routine.Pipeline{
-		Edges:        workflow.Chain(workflow.Start, list, detail, signals, prompt),
+		Edges:        workflow.Chain(workflow.Start, list, follow, detail, signals, prompt),
 		Last:         prompt,
 		Instruction:  instruction,
 		OutputSchema: judgeSchema(),
@@ -167,6 +173,8 @@ type run struct {
 	backoff time.Duration
 	params  params
 	now     func() time.Time
+	// previous is the last delivered run; nil when there is none.
+	previous *runs.Record
 
 	mu        sync.Mutex
 	viewer    string   // login of the gh user; "" if it could not be read
@@ -177,6 +185,10 @@ type run struct {
 	// repositories. publicErr says why it could not be read.
 	public    map[string]bool
 	publicErr error
+	// done has the pull requests that were merged or closed since the
+	// previous run, watched the issues of watch_issues.
+	done, watched []entry
+	followErrs    []routine.ItemError
 }
 
 // withheld reports whether the judge must not see the pull request at url,
@@ -310,11 +322,22 @@ func (r *run) signals(_ agent.Context, in []fetched) ([]prInfo, error) {
 	r.mu.Lock()
 	viewer := r.viewer
 	r.mu.Unlock()
-	out := make([]prInfo, len(in))
-	for i, f := range in {
-		out[i] = newPRInfo(f, viewer, now, r.params.staleAfterDays)
+	out := make([]prInfo, 0, len(in))
+	var done []entry
+	for _, f := range in {
+		info := newPRInfo(f, viewer, now, r.params.staleAfterDays)
+		// GitHub's search index lags: it can list a pull request that has
+		// just been merged or closed.
+		if f.View != nil {
+			if e, ok := finished(info, f.View.State); ok {
+				done = append(done, e)
+				continue
+			}
+		}
+		out = append(out, info)
 	}
 	r.mu.Lock()
+	r.done = append(r.done, done...)
 	r.gathered = out
 	r.date = now.Format("Mon 2006-01-02")
 	r.mu.Unlock()
