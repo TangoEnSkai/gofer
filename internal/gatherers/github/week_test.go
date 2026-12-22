@@ -34,6 +34,7 @@ var weekPRs = []weekPR{
 	{"octo-org/api", 7, "feat: paginate", "open", 10, 0, false},
 	{"octo-org/api", 9, "feat: filter", "open", 9, 0, false},
 	{"octocat/secret", 4, "feat: the other plan", "open", 8, 0, true},
+	{"old-org/old", 3, "fix: closed, then reopened", "open", 24 * 60, 24, false},
 	{"old-org/old", 1, "fix: long ago", "merged", 24 * 60, 24 * 30, false},
 	{"old-org/old", 2, "fix: still waiting", "open", 24 * 60, 0, false},
 }
