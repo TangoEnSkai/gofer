@@ -91,6 +91,12 @@ func (a *app) doctor(ctx context.Context, w io.Writer) error {
 		row("workdir", "allowed")
 	}
 
+	if len(cfg.ExcludeOwners) > 0 {
+		row("excluded", strings.Join(cfg.ExcludeOwners, ", ")+" (GitHub owners gofer never queries)")
+	} else {
+		row("excluded", "no GitHub owners (set exclude_owners in the config file)")
+	}
+
 	switch err := a.ghAuthStatus(ctx); {
 	case err == nil:
 		row("gh", "logged in")

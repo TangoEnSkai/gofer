@@ -179,6 +179,32 @@ func TestBuildRefusesDeniedDir(t *testing.T) {
 	}
 }
 
+// The config's excluded owners reach the model-facing github tool: the fake
+// gh in options fails the test if it runs.
+func TestBuildExcludesOwners(t *testing.T) {
+	m := llmtest.New(
+		llmtest.Call("github", map[string]any{"operation": "pr_view", "repo": "Secret-Corp/app", "number": 1}),
+		llmtest.Text("I cannot read that repository."),
+	)
+	cfg := config.Default()
+	cfg.ExcludeOwners = []string{"secret-corp"}
+	a, err := Build(context.Background(), cfg, Headless, options(t, t.TempDir(), m, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, err := a.NewSession(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := agent.Ask(context.Background(), a.Runner, UserID, sid, "how is Secret-Corp/app#1?", nil); err != nil {
+		t.Fatal(err)
+	}
+	reqs := m.Requests()
+	if len(reqs) != 2 || !strings.Contains(llmtest.Transcript(reqs[1]), "owner is excluded") {
+		t.Errorf("the model was not told that the owner is excluded (%d requests)", len(reqs))
+	}
+}
+
 func TestBuildNoKey(t *testing.T) {
 	opts := options(t, t.TempDir(), llmtest.New(), nil)
 	opts.ResolveCredential = func(context.Context) (credentials.Credential, error) {

@@ -118,7 +118,8 @@ func IsFatal(err error) bool {
 
 // Client runs allowlisted read-only gh queries. It is safe for concurrent use.
 type Client struct {
-	run Runner
+	run      Runner
+	excluded []string // lower case, sorted; see Excluding
 }
 
 // New returns a Client that runs gh through r, or through
@@ -133,8 +134,12 @@ func New(r Runner) *Client {
 // gh runs one gh command and maps the failures that make gh unusable to
 // ErrNotInstalled and ErrNotAuthenticated. Other failures are per-item and
 // keep any stdout gh produced, because some commands report data that way.
+// Every response passes checkResponse, whatever the exit status.
 func (c *Client) gh(ctx context.Context, args ...string) ([]byte, error) {
 	out, err := c.run(ctx, args...)
+	if xerr := c.checkResponse(out); xerr != nil {
+		return nil, fmt.Errorf("%s: %w", command(args), xerr)
+	}
 	if err == nil {
 		return out, nil
 	}

@@ -17,6 +17,7 @@ import (
 
 	"google.golang.org/adk/v2/model"
 
+	"github.com/TangoEnSkai/gofer/internal/config"
 	"github.com/TangoEnSkai/gofer/internal/credentials"
 	"github.com/TangoEnSkai/gofer/internal/launchd"
 	"github.com/TangoEnSkai/gofer/internal/llmtest"
@@ -651,6 +652,63 @@ func TestRoutineUsageErrors(t *testing.T) {
 	}
 }
 
+// Every way of running a routine applies the config's excluded owners.
+func TestRoutineExcludesOwners(t *testing.T) {
+	cfg := writeConfig(t, `exclude_owners = ["Secret-Corp"]`)
+	for name, args := range map[string][]string{
+		"run":     {"routine", "run", "pr-digest"},
+		"dry run": {"routine", "run", "pr-digest", "--dry-run"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := testApp(t)
+			f := newRoutineFakes(t)
+			writeBundledSpec(t)
+			var modelName string
+			withJudge(a, &modelName, llmtest.Text(judgeJSON))
+			var searches [][]string
+			answer := f.env.gh
+			f.env.gh = func(ctx context.Context, args ...string) ([]byte, error) {
+				if args[0] == "search" {
+					searches = append(searches, args)
+				}
+				return answer(ctx, args...)
+			}
+			if _, stderr, code := executeEnv(t, a, f.env, append([]string{"--config", cfg}, args...)...); code != 0 {
+				t.Fatalf("exit code = %d, stderr = %s", code, stderr)
+			}
+			if len(searches) != 1 || !slices.Equal(searches[0][len(searches[0])-2:], []string{"--", "-org:secret-corp"}) {
+				t.Errorf("searches = %q, want one ending in -- -org:secret-corp", searches)
+			}
+		})
+	}
+}
+
+// A config that cannot be read must stop a routine before it queries GitHub:
+// the excluded owners are unknown.
+func TestRoutineInvalidConfigQueriesNothing(t *testing.T) {
+	cfg := writeConfig(t, `exclude_owner = ["Secret-Corp"]`)
+	for _, args := range [][]string{
+		{"routine", "run", "pr-digest"},
+		{"routine", "run", "pr-digest", "--dry-run"},
+		{"routine", "add", "pr-digest"},
+	} {
+		a := testApp(t)
+		f := newRoutineFakes(t)
+		writeBundledSpec(t)
+		f.env.gh = func(_ context.Context, args ...string) ([]byte, error) {
+			t.Errorf("gh ran with %q", args)
+			return nil, errors.New("no gh")
+		}
+		_, stderr, code := executeEnv(t, a, f.env, append([]string{"--config", cfg}, args...)...)
+		if code != exitUsage || !strings.Contains(stderr, "unknown key(s): exclude_owner") {
+			t.Errorf("%v: exit code = %d, stderr = %q, want a config error", args, code, stderr)
+		}
+		if v := f.launchctl.verbs(); slices.Contains(v, "bootstrap") {
+			t.Errorf("%v: scheduled despite an invalid config: %v", args, v)
+		}
+	}
+}
+
 // Every bundled routine must be addable: known gatherer, valid parameters,
 // and a schedule launchd supports.
 func TestBundledRoutinesAreValid(t *testing.T) {
@@ -658,7 +716,7 @@ func TestBundledRoutinesAreValid(t *testing.T) {
 	if err != nil || len(specs) == 0 {
 		t.Fatalf("bundled specs: %v, %v", specs, err)
 	}
-	reg, err := routineEnv{}.registry()
+	reg, err := routineEnv{}.registry(config.Default())
 	if err != nil {
 		t.Fatal(err)
 	}

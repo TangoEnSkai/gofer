@@ -121,15 +121,16 @@ type IssueDetail struct {
 // SearchMyOpenPRs lists open pull requests authored by the authenticated
 // user across GitHub, most recently updated first. limit is clamped to
 // [1, MaxSearchLimit]; the tool clamps it to MaxLimit before calling.
+// Excluded owners' pull requests are left out by the query itself.
 func (c *Client) SearchMyOpenPRs(ctx context.Context, limit int) ([]PR, error) {
 	var raw []ghPR
 	n := min(max(limit, 0), MaxSearchLimit)
 	if n == 0 {
 		n = DefaultLimit
 	}
-	err := c.json(ctx, &raw, "search", "prs", "--author=@me", "--state=open",
-		"--sort=updated", "--order=desc", "--limit="+strconv.Itoa(n), "--json="+searchPRFields)
-	if err != nil {
+	args := []string{"search", "prs", "--author=@me", "--state=open",
+		"--sort=updated", "--order=desc", "--limit=" + strconv.Itoa(n), "--json=" + searchPRFields}
+	if err := c.json(ctx, &raw, append(args, c.searchExclusions()...)...); err != nil {
 		return nil, err
 	}
 	prs := make([]PR, len(raw))
@@ -142,7 +143,7 @@ func (c *Client) SearchMyOpenPRs(ctx context.Context, limit int) ([]PR, error) {
 // PRList lists pull requests in repo. state is open (default), closed,
 // merged or all; author is optional (a login or @me).
 func (c *Client) PRList(ctx context.Context, repo, state, author string, limit int) ([]PR, error) {
-	args, err := listArgs("pr", repo, state, author, limit, prListFields, "open", "closed", "merged", "all")
+	args, err := c.listArgs("pr", repo, state, author, limit, prListFields, "open", "closed", "merged", "all")
 	if err != nil {
 		return nil, err
 	}
@@ -161,7 +162,7 @@ func (c *Client) PRList(ctx context.Context, repo, state, author string, limit i
 // reviews and recent comments. HTML comments are dropped and long text is
 // truncated.
 func (c *Client) PRView(ctx context.Context, repo string, number int) (*PRDetail, error) {
-	if err := checkItem(repo, number); err != nil {
+	if err := c.checkItem(repo, number); err != nil {
 		return nil, err
 	}
 	var p ghPR
@@ -192,7 +193,7 @@ func (c *Client) PRView(ctx context.Context, repo string, number int) (*PRDetail
 // PRChecks returns the CI checks of a pull request. Failing or pending
 // checks, and a PR without any checks, are reported as data, not errors.
 func (c *Client) PRChecks(ctx context.Context, repo string, number int) (*CheckReport, error) {
-	if err := checkItem(repo, number); err != nil {
+	if err := c.checkItem(repo, number); err != nil {
 		return nil, err
 	}
 	out, err := c.gh(ctx, "pr", "checks", "--repo="+repo, "--json="+checkFields, "--", strconv.Itoa(number))
@@ -228,7 +229,7 @@ func (c *Client) PRChecks(ctx context.Context, repo string, number int) (*CheckR
 // IssueList lists issues in repo. state is open (default), closed or all;
 // author is optional (a login or @me).
 func (c *Client) IssueList(ctx context.Context, repo, state, author string, limit int) ([]Issue, error) {
-	args, err := listArgs("issue", repo, state, author, limit, issueListFields, "open", "closed", "all")
+	args, err := c.listArgs("issue", repo, state, author, limit, issueListFields, "open", "closed", "all")
 	if err != nil {
 		return nil, err
 	}
@@ -246,7 +247,7 @@ func (c *Client) IssueList(ctx context.Context, repo, state, author string, limi
 // IssueView returns one issue with its body and recent comments. HTML
 // comments are dropped and long text is truncated.
 func (c *Client) IssueView(ctx context.Context, repo string, number int) (*IssueDetail, error) {
-	if err := checkItem(repo, number); err != nil {
+	if err := c.checkItem(repo, number); err != nil {
 		return nil, err
 	}
 	var is ghIssue
@@ -269,8 +270,9 @@ func (c *Client) IssueView(ctx context.Context, repo string, number int) (*Issue
 // APIGet calls a GitHub REST endpoint with GET and returns the raw JSON
 // response. path is relative to the API root, e.g.
 // "repos/OWNER/REPO/pulls/1/comments?per_page=20". GraphQL is not allowed.
+// With excluded owners, only endpoints that name their owner are (Excluding).
 func (c *Client) APIGet(ctx context.Context, path string) (json.RawMessage, error) {
-	if err := checkAPIPath(path); err != nil {
+	if err := c.checkAPIPath(path); err != nil {
 		return nil, err
 	}
 	out, err := c.gh(ctx, "api", "--method=GET", "--", path)
@@ -296,8 +298,8 @@ func (c *Client) json(ctx context.Context, v any, args ...string) error {
 }
 
 // listArgs validates and builds the argv of "gh pr list" / "gh issue list".
-func listArgs(kind, repo, state, author string, limit int, fields string, states ...string) ([]string, error) {
-	if err := checkRepo(repo); err != nil {
+func (c *Client) listArgs(kind, repo, state, author string, limit int, fields string, states ...string) ([]string, error) {
+	if err := c.checkRepo(repo); err != nil {
 		return nil, err
 	}
 	state, err := checkState(state, states...)

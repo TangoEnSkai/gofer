@@ -403,6 +403,22 @@ func TestTruncatedListIsNoted(t *testing.T) {
 	}
 }
 
+// The digest says that owners were excluded, but does not name them.
+func TestExcludedOwnersAreNoted(t *testing.T) {
+	c, reg, spec := setup(t, newFakeGH(t))
+	c.client = c.client.Excluding("Secret-Corp")
+	if _, err := routine.Run(context.Background(), spec, reg, nil, options(true)); err != nil {
+		t.Fatal(err)
+	}
+	d, err := c.p.Render(json.RawMessage(`{"headline":"h","items":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(d.Markdown, "`exclude_owners` were not checked") || strings.Contains(strings.ToLower(d.Markdown), "secret-corp") {
+		t.Errorf("digest must note the exclusion without the name:\n%s", d.Markdown)
+	}
+}
+
 func TestNoOpenPRs(t *testing.T) {
 	f := newFakeGH(t)
 	f.fx.Search = json.RawMessage(`[]`)

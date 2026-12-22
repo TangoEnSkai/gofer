@@ -184,22 +184,26 @@ func (r *run) render(judged json.RawMessage) (routine.Digest, error) {
 	if d.Headline == "" {
 		d.Headline = strconv.Itoa(len(prs)) + " open pull requests"
 	}
-	var note string
+	var notes []string
+	if r.client.ExcludesOwners() {
+		// Not named: a digest may be pasted or shown elsewhere.
+		notes = append(notes, "Repositories of the owners in `exclude_owners` were not checked.")
+	}
 	if truncated {
 		// The search is sorted by last update, so the cut PRs are the
 		// likeliest to go stale.
-		note = fmt.Sprintf("Only the %d most recently updated open pull requests were checked; older ones were skipped. Raise `with.%s` (max %d) in the routine spec.",
-			len(prs), paramLimit, gh.MaxSearchLimit)
+		notes = append(notes, fmt.Sprintf("Only the %d most recently updated open pull requests were checked; older ones were skipped. Raise `with.%s` (max %d) in the routine spec.",
+			len(prs), paramLimit, gh.MaxSearchLimit))
 	}
-	d.Markdown = markdown(date, d.Headline, note, groups, d.ItemErrors)
+	d.Markdown = markdown(date, d.Headline, notes, groups, d.ItemErrors)
 	return d, nil
 }
 
 // markdown renders the digest grouped by category, most urgent first.
-func markdown(date, headline, note string, groups map[string][]entry, problems []routine.ItemError) string {
+func markdown(date, headline string, notes []string, groups map[string][]entry, problems []routine.ItemError) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# My open pull requests · %s\n\n**%s**\n", date, headline)
-	if note != "" {
+	for _, note := range notes {
 		fmt.Fprintf(&b, "\n> %s\n", note)
 	}
 	total := 0

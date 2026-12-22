@@ -52,9 +52,20 @@ model = "gemini-flash-latest"
 # Directories whose contents must never be sent to the model.
 deny_dirs = ["~/work"]
 
+# GitHub organisations and users whose repositories gofer must never query.
+exclude_owners = ["example-corp"]
+
 [limits]
 requests_per_minute = 10
 ```
+
+`exclude_owners` applies to searches, to every repository the `github` tool or a
+routine asks for, and to responses that turn out to contain such a repository.
+While it is set, `api_get` only accepts endpoints that name their owner. It does
+**not** cover local clones (list those in `deny_dirs`) or commands run through
+the `bash` tool: read each one before you confirm it, and remember that
+`--allow-writes` runs them without asking.
+`gofer doctor` shows the list in effect.
 
 > [!WARNING]
 > The Gemini API free tier may use your prompts and responses to improve Google
