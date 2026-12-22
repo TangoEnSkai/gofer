@@ -237,9 +237,10 @@ func (w *week) search(ctx agent.Context, _ any) (string, error) {
 		return "", fmt.Errorf("list my merged and closed PRs: %w", err)
 	}
 	for _, pr := range done {
-		if pr.State == "MERGED" {
+		switch pr.State { // an open one has been reopened since
+		case "MERGED":
 			d.merged = append(d.merged, pr)
-		} else {
+		case "CLOSED":
 			d.closed = append(d.closed, pr)
 		}
 	}
