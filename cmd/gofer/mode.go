@@ -15,6 +15,7 @@ type terminal struct {
 	stdinPiped bool // a pipe or a regular file, whose content gofer reads
 	stdoutTTY  bool
 	stderrTTY  bool
+	width      int // columns of the terminal on stdout; 0 if unknown
 }
 
 // detectTerminal inspects the process's standard streams.
@@ -24,7 +25,12 @@ func detectTerminal() terminal {
 		m := fi.Mode()
 		piped = m&os.ModeNamedPipe != 0 || m.IsRegular()
 	}
+	width, _, err := term.GetSize(int(os.Stdout.Fd()))
+	if err != nil {
+		width = 0
+	}
 	return terminal{
+		width:      width,
 		stdinTTY:   term.IsTerminal(int(os.Stdin.Fd())),
 		stdinPiped: piped,
 		stdoutTTY:  term.IsTerminal(int(os.Stdout.Fd())),
