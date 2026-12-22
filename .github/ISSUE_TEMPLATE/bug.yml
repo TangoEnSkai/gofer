@@ -1,0 +1,45 @@
+name: Bug
+description: gofer does something wrong
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        **This issue is public.** Remove the names of private repositories, organisations and people before you paste any output.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran, starting from a new shell if possible.
+      placeholder: |
+        1. gofer routine add pr-digest --from-bundled
+        2. gofer routine run pr-digest
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `gofer version`
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of gofer doctor
+      description: |
+        It never shows your API key, but it **does show the owners in `exclude_owners`** and your user name in paths. Remove them if they are private.
+      render: text
+  - type: checkboxes
+    id: private
+    attributes:
+      label: Private data
+      options:
+        - label: I have removed private names from the text above
+          required: true
