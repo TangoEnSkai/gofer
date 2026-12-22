@@ -42,6 +42,11 @@ type Pipeline struct {
 	// answer against what was gathered (drop hallucinated items, add
 	// missing ones) rather than trust it.
 	Render func(judged json.RawMessage) (Digest, error)
+	// Fallback renders a digest from what was gathered when the model is
+	// unavailable (ADR-0008), putting items in the judge's categories by
+	// fixed rules. The digest must say that no model was used and why:
+	// reason is one line.
+	Fallback func(reason string) (Digest, error)
 }
 
 // Reserved node names the runner appends after Pipeline.Last.

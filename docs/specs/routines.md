@@ -4,7 +4,8 @@
 - Decisions: [ADR-0002](../decisions/0002-gather-then-judge.md),
   [ADR-0003](../decisions/0003-read-only-routines-first.md),
   [ADR-0005](../decisions/0005-adopt-adk-workflow.md),
-  [ADR-0007](../decisions/0007-gatherers-are-go-code.md)
+  [ADR-0007](../decisions/0007-gatherers-are-go-code.md),
+  [ADR-0008](../decisions/0008-signals-only-digest.md)
 
 ## 1. Shape of a routine run
 
@@ -22,7 +23,11 @@ launchd ──> gofer routine run pr-digest
 ```
 
 - Everything except `judge` is deterministic Go and testable without a model.
-- **One model call per run.** The judge has **no tools** in v0.1.0.
+- **At most one model call per run.** The judge has **no tools** in v0.1.0.
+- Without an API key, or when the model call fails (retries included, at most
+  5 minutes), the gatherer's `Fallback` makes a **signals-only digest** instead
+  ([ADR-0008](../decisions/0008-signals-only-digest.md)). A judge that calls a
+  tool or returns invalid output fails the run.
 - Per-item failures flow as data (ADR-0005); the digest lists them.
 
 ## 2. Routine spec (YAML)
@@ -67,6 +72,8 @@ type Pipeline struct {
 	// Render is a closure over the run's gathered data (Build is called
 	// once per run), so it only takes the judge's answer.
 	Render       func(judged json.RawMessage) (Digest, error)
+	// Fallback makes the digest without a model; reason says why.
+	Fallback     func(reason string) (Digest, error)
 }
 ```
 
@@ -112,6 +119,10 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
    `Render` validates that every `url` exists in the gathered set (drops and
    logs hallucinated ones) and that every gathered PR appears once (missing →
    `fyi` with "not classified").
+6. **fallback** — fixed rules put each PR in the first category of the judge's
+   instruction that the signals decide. They cannot tell whether a comment asks
+   a question, so a waiting PR names who spoke last. The digest starts with a
+   note that no model was used and why.
 
 ## 4. Rate limiting (#22)
 
@@ -142,14 +153,16 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
   - `StandardOutPath` / `StandardErrorPath`: `~/.local/state/gofer/logs/<name>.log`.
   - No secrets: the key comes from Keychain (ADR-0004).
 - `gofer doctor` adds: binary path stable, each plist loaded, Keychain key
-  readable, `gh auth status` OK.
+  readable, `gh auth status` OK. A missing Keychain key is a warning for
+  routines, not a problem.
 
 ## 6. Run history & notifications (#24)
 
 - Directory: `~/.local/state/gofer/runs/<name>/`
   - `<run-id>.md` — rendered digest
   - `<run-id>.json` — run record: status, duration, model, token usage,
-    item counts per category, per-item errors, gofer version
+    item counts per category, per-item errors, gofer version, and `fallback`,
+    the reason a digest is signals-only (such a run is `partial`, exit code 0)
   - The run ID is the UTC start time as `20260926T090000Z` (no colons, so it
     is a safe file name), with a `-N` suffix if that second is taken.
   - `latest.md` — copy of the newest digest
@@ -158,7 +171,8 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
 - Notification via `osascript -e 'display notification ...'` (no extra
   dependency). Title `gofer · <name>`, subtitle = headline, body = counts
   (`3 need action · 1 stale risk`). `notify` policy: `on-action` fires only
-  when any item is `needs_action` or `stale_risk`.
+  when any item is `needs_action` or `stale_risk`. A signals-only digest adds
+  `signals only, no model` to the body.
 
 ## 7. S1 acceptance (#25)
 
@@ -166,7 +180,7 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
   at 09:00 on weekdays for three consecutive working days without manual help.
 - Digest correctly flags at least: a PR with failing CI, one with changes
   requested, one untouched for ≥ `stale_after_days`.
-- Measured: model calls per run = 1, wall time, tokens; recorded in the run
+- Measured: model calls per run ≤ 1, wall time, tokens; recorded in the run
   records and summarised in the v0.1.0 release notes.
 - The existing paid-agent scheduled PR-watch tasks can be switched off.
 

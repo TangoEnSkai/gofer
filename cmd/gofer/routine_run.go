@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
+	"google.golang.org/adk/v2/model"
 
 	"github.com/TangoEnSkai/gofer/internal/notify"
 	"github.com/TangoEnSkai/gofer/internal/ratelimit"
@@ -26,8 +27,10 @@ func newRoutineRunCmd(a *app) *cobra.Command {
 		Short: "Run a routine once",
 		Long: "Run gathers the routine's data, asks the model once to judge it, and saves the\n" +
 			"digest and a run record, also when the run fails (exit code 1). It then posts a\n" +
-			"notification per the routine's notify policy. --dry-run only gathers and prints\n" +
-			"what the model would see; it needs no API key and saves nothing.",
+			"notification per the routine's notify policy. Without an API key, or when the\n" +
+			"model call fails, fixed rules sort the data instead and the digest says so.\n" +
+			"--dry-run only gathers and prints what the model would see; it needs no API key\n" +
+			"and saves nothing.",
 		Example: "  gofer routine run pr-digest --dry-run\n  gofer routine run pr-digest --no-notify",
 		Args:    oneName,
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -108,20 +111,28 @@ func (a *app) routineRun(cmd *cobra.Command, name string, noNotify bool) error {
 		fmt.Fprintf(errOut, "%s: %s in %s · %d model call(s) · %d tokens · %s\n",
 			name, rec.Status, rec.Duration().Round(100*time.Millisecond), rec.ModelCalls, rec.Tokens.Total, paths.Digest)
 	}
+	if rec.Fallback != "" {
+		fmt.Fprintf(errOut, "gofer: warning: signals-only digest: %s\n", rec.Fallback)
+		if o.noKey {
+			fmt.Fprintf(errOut, "gofer: to have the model judge it, %s\n", keyHint)
+		}
+	}
 	return errors.Join(o.err, saveErr)
 }
 
 // outcome is the result of executing a routine, successful or not.
 type outcome struct {
 	spec  *routine.Spec // nil when the spec could not be loaded
-	model string
+	model string        // "" when none was used
+	noKey bool          // there was no API key, so no model
 	res   routine.Result
 	err   error
 }
 
 // execRoutine loads the config and spec, builds the rate-limited judge model,
-// and runs the routine. Config and credential problems are usage errors
-// (exit code 2), as for the other commands.
+// and runs the routine. Without an API key the routine runs without a model
+// (ADR-0008). Config problems are usage errors (exit code 2), as for the
+// other commands.
 func (a *app) execRoutine(ctx context.Context, env routineEnv, name string) (o outcome) {
 	cfg, err := a.loadConfig()
 	if err != nil {
@@ -139,35 +150,36 @@ func (a *app) execRoutine(ctx context.Context, env routineEnv, name string) (o o
 		return o
 	}
 	o.spec = &spec
-	// --model beats the spec, which beats the config file.
-	o.model = cfg.Model
-	if spec.Model != "" && a.model == "" {
-		o.model = spec.Model
-	}
 
-	cred, err := a.resolveCredential(ctx)
-	if err != nil {
-		o.err = usageError(fmt.Errorf("%w; %s", err, keyHint))
-		return o
-	}
-	m, err := a.newModel(ctx, o.model, cred.Key)
-	if err != nil {
-		o.err = err
-		return o
-	}
-	// One limiter per process (ratelimit package doc); a run has one judge.
-	limiter := a.limiter
-	if limiter == nil {
-		limiter = ratelimit.NewLimiter(cfg.Limits.RequestsPerMinute)
-	}
 	reg, err := env.registry(cfg)
 	if err != nil {
 		o.err = err
 		return o
 	}
+	opts := routine.RunOptions{Deps: routine.Deps{Clock: env.now}}
+	var m model.LLM
+	if cred, err := a.resolveCredential(ctx); err != nil {
+		o.noKey, opts.NoModel = true, err.Error()
+	} else {
+		// --model beats the spec, which beats the config file.
+		o.model = cfg.Model
+		if spec.Model != "" && a.model == "" {
+			o.model = spec.Model
+		}
+		if m, err = a.newModel(ctx, o.model, cred.Key); err != nil {
+			o.err = err
+			return o
+		}
+		// One limiter per process (ratelimit package doc); a run has one judge.
+		limiter := a.limiter
+		if limiter == nil {
+			limiter = ratelimit.NewLimiter(cfg.Limits.RequestsPerMinute)
+		}
+		m = ratelimit.Wrap(m, limiter)
+	}
 	ctx, cancel := context.WithTimeout(ctx, runTimeout)
 	defer cancel()
-	o.res, o.err = routine.Run(ctx, spec, reg, ratelimit.Wrap(m, limiter), routine.RunOptions{Deps: routine.Deps{Clock: env.now}})
+	o.res, o.err = routine.Run(ctx, spec, reg, m, opts)
 	return o
 }
 
@@ -181,6 +193,7 @@ func (o outcome) record(name string, started, finished time.Time) runs.Record {
 		Status:     runs.StatusOK,
 		Model:      o.model,
 		ModelCalls: o.res.ModelCalls,
+		Fallback:   o.res.Fallback,
 		Counts:     d.Counts,
 		Headline:   d.Headline,
 		Version:    version,
@@ -198,7 +211,7 @@ func (o outcome) record(name string, started, finished time.Time) runs.Record {
 	switch {
 	case o.err != nil:
 		rec.Status, rec.Error, rec.Headline = runs.StatusFailed, o.err.Error(), "Run failed"
-	case len(rec.ItemErrors) > 0:
+	case len(rec.ItemErrors) > 0 || rec.Fallback != "":
 		rec.Status = runs.StatusPartial
 	}
 	return rec
@@ -224,8 +237,11 @@ func notifyRun(ctx context.Context, n notify.Notifier, spec *routine.Spec, name 
 		return
 	}
 	msg := notify.Notification{Title: "gofer · " + name, Subtitle: rec.Headline, Body: notify.Summary(rec.Counts)}
-	if rec.Status == runs.StatusFailed {
+	switch {
+	case rec.Status == runs.StatusFailed:
 		msg.Body = firstLine(rec.Error)
+	case rec.Fallback != "":
+		msg.Body += " · signals only, no model"
 	}
 	if err := n.Notify(ctx, msg); err != nil {
 		fmt.Fprintf(errOut, "gofer: warning: %v\n", err)

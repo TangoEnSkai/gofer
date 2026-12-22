@@ -341,20 +341,92 @@ func TestRoutineRunFailure(t *testing.T) {
 	}
 }
 
-// Without an API key a run is a setup error (exit 2), and it is recorded.
-func TestRoutineRunNoKey(t *testing.T) {
-	a := testApp(t)
-	f := newRoutineFakes(t)
-	writeBundledSpec(t)
-	a.resolveCredential = func(context.Context) (credentials.Credential, error) {
-		return credentials.Credential{}, credentials.ErrNotFound
+// Without a usable model a run succeeds with a signals-only digest, and the
+// digest, record, notification, output and history all say so (ADR-0008).
+func TestRoutineRunSignalsOnly(t *testing.T) {
+	for name, tc := range map[string]struct {
+		setup     func(*app)
+		reason    string
+		wantModel string
+		wantCalls int
+		wantHint  bool
+	}{
+		"no key": {
+			setup: func(a *app) {
+				a.resolveCredential = func(context.Context) (credentials.Credential, error) {
+					return credentials.Credential{}, credentials.ErrNotFound
+				}
+			},
+			reason: "no Gemini API key found", wantHint: true,
+		},
+		"model down": {
+			setup: func(a *app) {
+				var name string
+				withJudge(a, &name, func(*model.LLMRequest) (*model.LLMResponse, error) {
+					return nil, errors.New("Error 503, Status: UNAVAILABLE")
+				})
+			},
+			reason: "the model call failed: Error 503, Status: UNAVAILABLE", wantModel: "gemini-flash-latest", wantCalls: 1,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := testApp(t)
+			f := newRoutineFakes(t)
+			writeBundledSpec(t)
+			tc.setup(a)
+			stdout, stderr, code := executeEnv(t, a, f.env, "routine", "run", "pr-digest")
+			if code != 0 {
+				t.Fatalf("exit code = %d, stderr = %s", code, stderr)
+			}
+			rec, digest, err := f.store.Latest("pr-digest")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.Status != runs.StatusPartial || rec.Fallback != tc.reason || rec.Model != tc.wantModel ||
+				rec.ModelCalls != tc.wantCalls || rec.Error != "" || rec.Counts["needs_action"] != 1 || rec.Counts["waiting_on_maintainer"] != 1 {
+				t.Errorf("record = %+v", rec)
+			}
+			if want := "no model was used** (" + tc.reason + ")"; digest != stdout || !strings.Contains(digest, want) {
+				t.Errorf("digest lacks %q:\n%s", want, digest)
+			}
+			if !strings.Contains(stderr, "signals-only digest: "+tc.reason) || strings.Contains(stderr, keyHint) != tc.wantHint {
+				t.Errorf("stderr = %q", stderr)
+			}
+			want := []notify.Notification{{
+				Title:    "gofer · pr-digest",
+				Subtitle: "1 PR needs action: octo/a#1",
+				Body:     "1 needs action · 1 waiting on maintainer · signals only, no model",
+			}}
+			if got := f.notes.sent(); !slices.Equal(got, want) {
+				t.Errorf("notifications = %+v, want %+v", got, want)
+			}
+			if stdout, _, _ := executeEnv(t, a, f.env, "routine", "logs", "pr-digest"); !strings.Contains(stdout, "partial") || !strings.Contains(stdout, "(signals only)") {
+				t.Errorf("logs:\n%s", stdout)
+			}
+		})
 	}
-	_, stderr, code := executeEnv(t, a, f.env, "routine", "run", "pr-digest", "--no-notify")
-	if code != exitUsage || !strings.Contains(stderr, keyHint) {
-		t.Errorf("exit code = %d, stderr = %q; want 2 and the key hint", code, stderr)
-	}
-	if rec, _, err := f.store.Latest("pr-digest"); err != nil || rec.Status != runs.StatusFailed {
-		t.Errorf("record = %+v, %v; want a failed run", rec, err)
+}
+
+// A judge that answers badly is a defect, not an outage: the run fails.
+func TestRoutineRunBadJudgeStillFails(t *testing.T) {
+	for name, reply := range map[string]llmtest.Reply{
+		"not JSON":  llmtest.Text("Here is your digest!"),
+		"empty":     llmtest.Text(""),
+		"tool call": llmtest.Call("bash", map[string]any{"command": "id"}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := testApp(t)
+			f := newRoutineFakes(t)
+			writeBundledSpec(t)
+			var modelName string
+			withJudge(a, &modelName, reply)
+			if _, stderr, code := executeEnv(t, a, f.env, "routine", "run", "pr-digest", "--no-notify"); code != exitFailure {
+				t.Errorf("exit code = %d, stderr = %s; want a failed run", code, stderr)
+			}
+			if rec, _, err := f.store.Latest("pr-digest"); err != nil || rec.Status != runs.StatusFailed || rec.Fallback != "" {
+				t.Errorf("record = %+v, %v; want a failed run without a fallback", rec, err)
+			}
+		})
 	}
 }
 
@@ -571,7 +643,7 @@ func TestRoutineAddWarnings(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit code = %d, stderr = %s", code, stderr)
 	}
-	for _, want := range []string{"versioned path", "security add-generic-password -s gofer -a gemini -w"} {
+	for _, want := range []string{"versioned path", "signals-only digests", "security add-generic-password -s gofer -a gemini -w"} {
 		if !strings.Contains(stderr, want) {
 			t.Errorf("stderr lacks %q:\n%s", want, stderr)
 		}

@@ -35,6 +35,10 @@ type RunOptions struct {
 	// DryRun runs only the gatherer and returns the judge's instruction and
 	// input without calling the model. The model may then be nil.
 	DryRun bool
+	// NoModel, when set, says in one line why there is no model, for example
+	// that no API key was found. The run then skips the judge and delivers
+	// the gatherer's Fallback digest; the model is ignored and may be nil.
+	NoModel string
 	// Deps is passed to the gatherer's Build.
 	Deps Deps
 }
@@ -42,13 +46,18 @@ type RunOptions struct {
 // Result is the outcome of one routine run.
 type Result struct {
 	Digest Digest
-	// Judged is the judge's raw JSON answer; nil for a dry run.
+	// Judged is the judge's raw JSON answer; nil for a dry run or a
+	// fallback digest.
 	Judged json.RawMessage
+	// Fallback says why the digest was made without the model (ADR-0008);
+	// empty for a judged digest.
+	Fallback string
 	// Instruction is the judge's full system instruction.
 	Instruction string
 	// Prompt is the judge's input: the output of Pipeline.Last.
 	Prompt string
-	// ModelCalls counts model requests: 1 for a run, 0 for a dry run.
+	// ModelCalls counts model requests: 1 for a judged run, 0 for a dry run
+	// or without a model, and 1 when the call was made but failed.
 	ModelCalls int
 	// Usage is the judge's token usage; nil if the model reported none.
 	Usage    *genai.GenerateContentResponseUsageMetadata
@@ -58,6 +67,10 @@ type Result struct {
 // Run executes spec: the gatherer's workflow, then one judge call with no
 // tools and a JSON output schema, then the gatherer's Render. m is used as
 // given; honouring spec.Model is the caller's job.
+//
+// When there is no model or the call to it fails, the gatherer's Fallback
+// makes the digest instead. A judge that answers but misbehaves (calls a
+// tool, returns invalid output) fails the run, so that defects stay visible.
 func Run(ctx context.Context, spec Spec, reg *Registry, m model.LLM, opts RunOptions) (Result, error) {
 	start := time.Now()
 	res, err := run(ctx, spec, reg, m, opts)
@@ -77,7 +90,8 @@ func run(ctx context.Context, spec Spec, reg *Registry, m model.LLM, opts RunOpt
 	if err != nil {
 		return res, fail("%w", err)
 	}
-	if !opts.DryRun && m == nil {
+	useModel := !opts.DryRun && opts.NoModel == ""
+	if useModel && m == nil {
 		return res, fail("model is required")
 	}
 	res.Instruction = judgeInstruction(p.Instruction, spec.Prompt)
@@ -102,8 +116,8 @@ func run(ctx context.Context, spec Spec, reg *Registry, m model.LLM, opts RunOpt
 	edges := append(slices.Clone(p.Edges), workflow.Edge{From: p.Last, To: capture})
 	var subAgents []agent.Agent
 	var jm *judgeModel
-	if !opts.DryRun {
-		jm = &judgeModel{LLM: m}
+	if useModel {
+		jm = &judgeModel{LLM: m, timeout: judgeTimeout}
 		judge, err := newJudge(spec, p, jm, res.Instruction)
 		if err != nil {
 			return res, fail("%w", err)
@@ -129,6 +143,19 @@ func run(ctx context.Context, spec Spec, reg *Registry, m model.LLM, opts RunOpt
 		res.ModelCalls, res.Usage, text = jm.result()
 	}
 
+	fallback := func(reason string) (Result, error) {
+		res.Fallback = excerpt(strings.Join(strings.Fields(reason), " "))
+		if res.Digest, err = p.Fallback(res.Fallback); err != nil {
+			return res, fail("render the digest without a model: %w", err)
+		}
+		return res, nil
+	}
+	// A cancelled run is not an unavailable model.
+	if jm != nil && ctx.Err() == nil {
+		if err := jm.unavailable(); err != nil {
+			return fallback("the model call failed: " + err.Error())
+		}
+	}
 	if runErr != nil {
 		if text != "" {
 			return res, fail("%w (judge output: %q)", runErr, excerpt(text))
@@ -140,6 +167,9 @@ func run(ctx context.Context, spec Spec, reg *Registry, m model.LLM, opts RunOpt
 	}
 	if opts.DryRun {
 		return res, nil
+	}
+	if !useModel {
+		return fallback(opts.NoModel)
 	}
 	if res.ModelCalls != 1 {
 		return res, fail("judge made %d model calls, want 1", res.ModelCalls)
@@ -185,6 +215,8 @@ func buildPipeline(spec Spec, reg *Registry, deps Deps) (Pipeline, error) {
 		err = errors.New("pipeline needs an output schema")
 	case p.Render == nil:
 		err = errors.New("pipeline needs a Render function")
+	case p.Fallback == nil:
+		err = errors.New("pipeline needs a Fallback function")
 	}
 	if err != nil {
 		return Pipeline{}, fmt.Errorf("gatherer %s: %w", spec.Gatherer, err)
@@ -307,15 +339,21 @@ func excerpt(s string) string {
 	return s
 }
 
+// judgeTimeout bounds the judge's model call, including the client's own
+// retries, so that a hanging service still leaves time for a fallback digest.
+const judgeTimeout = 5 * time.Minute
+
 // judgeModel wraps the judge's model. It allows exactly one call per run,
 // the budget ADR-0007 promises, and keeps the reply for the result.
 type judgeModel struct {
 	model.LLM
+	timeout time.Duration // of the call; 0 means none
 
 	mu    sync.Mutex
 	calls int
 	text  string
 	usage *genai.GenerateContentResponseUsageMetadata
+	err   error // from the model itself
 }
 
 // GenerateContent implements model.LLM.
@@ -329,8 +367,18 @@ func (j *judgeModel) GenerateContent(ctx context.Context, req *model.LLMRequest,
 		}
 		j.calls++
 		j.mu.Unlock()
+		if j.timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, j.timeout)
+			defer cancel()
+		}
 		for resp, err := range j.LLM.GenerateContent(ctx, req, stream) {
-			if err == nil && resp != nil && !resp.Partial {
+			switch {
+			case err != nil:
+				j.mu.Lock()
+				j.err = err
+				j.mu.Unlock()
+			case resp != nil && !resp.Partial:
 				j.record(resp)
 			}
 			if !yield(resp, err) {
@@ -357,6 +405,14 @@ func (j *judgeModel) record(resp *model.LLMResponse) {
 		u := *resp.UsageMetadata
 		j.usage = &u
 	}
+}
+
+// unavailable returns the error the model call failed with, if it did. It
+// does not cover a second call, which is the judge's fault.
+func (j *judgeModel) unavailable() error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.err
 }
 
 func (j *judgeModel) result() (calls int, usage *genai.GenerateContentResponseUsageMetadata, text string) {

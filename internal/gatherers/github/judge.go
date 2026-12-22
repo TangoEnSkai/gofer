@@ -135,22 +135,14 @@ func (r *run) render(judged json.RawMessage) (routine.Digest, error) {
 	if err := json.Unmarshal(judged, &ans); err != nil {
 		return routine.Digest{}, err
 	}
-	r.mu.Lock()
-	prs, date, truncated := r.gathered, r.date, r.truncated
-	r.mu.Unlock()
-	if prs == nil {
-		return routine.Digest{}, errors.New("nothing was gathered")
+	prs, d, err := r.newDigest()
+	if err != nil {
+		return routine.Digest{}, err
 	}
 
 	index := make(map[string]int, len(prs))
 	for i, pr := range prs {
 		index[pr.URL] = i
-	}
-	d := routine.Digest{Counts: map[string]int{}}
-	for _, pr := range prs {
-		if pr.Error != "" {
-			d.ItemErrors = append(d.ItemErrors, routine.ItemError{Target: pr.URL, Error: pr.Error})
-		}
 	}
 	placed := make([]bool, len(prs))
 	groups := map[string][]entry{}
@@ -176,15 +168,41 @@ func (r *run) render(judged json.RawMessage) (routine.Digest, error) {
 			groups[fyi] = append(groups[fyi], entry{pr: pr, reason: "Not classified by the judge."})
 		}
 	}
+	d.Headline = oneLine(ans.Headline)
+	r.finish(&d, groups, nil)
+	return d, nil
+}
+
+// newDigest returns the gathered PRs and a digest that lists the ones whose
+// details could not be fetched.
+func (r *run) newDigest() ([]prInfo, routine.Digest, error) {
+	r.mu.Lock()
+	prs := r.gathered
+	r.mu.Unlock()
+	if prs == nil {
+		return nil, routine.Digest{}, errors.New("nothing was gathered")
+	}
+	d := routine.Digest{Counts: map[string]int{}}
+	for _, pr := range prs {
+		if pr.Error != "" {
+			d.ItemErrors = append(d.ItemErrors, routine.ItemError{Target: pr.URL, Error: pr.Error})
+		}
+	}
+	return prs, d, nil
+}
+
+// finish fills in the digest's counts and Markdown from the classified PRs.
+// notes come before the notes about what the gatherer left out.
+func (r *run) finish(d *routine.Digest, groups map[string][]entry, notes []string) {
+	r.mu.Lock()
+	total, date, truncated := len(r.gathered), r.date, r.truncated
+	r.mu.Unlock()
 	for cat, es := range groups {
 		d.Counts[cat] = len(es)
 	}
-
-	d.Headline = oneLine(ans.Headline)
 	if d.Headline == "" {
-		d.Headline = strconv.Itoa(len(prs)) + " open pull requests"
+		d.Headline = strconv.Itoa(total) + " open pull requests"
 	}
-	var notes []string
 	if r.client.ExcludesOwners() {
 		// Not named: a digest may be pasted or shown elsewhere.
 		notes = append(notes, "Repositories of the owners in `exclude_owners` were not checked.")
@@ -193,10 +211,9 @@ func (r *run) render(judged json.RawMessage) (routine.Digest, error) {
 		// The search is sorted by last update, so the cut PRs are the
 		// likeliest to go stale.
 		notes = append(notes, fmt.Sprintf("Only the %d most recently updated open pull requests were checked; older ones were skipped. Raise `with.%s` (max %d) in the routine spec.",
-			len(prs), paramLimit, gh.MaxSearchLimit))
+			total, paramLimit, gh.MaxSearchLimit))
 	}
 	d.Markdown = markdown(date, d.Headline, notes, groups, d.ItemErrors)
-	return d, nil
 }
 
 // markdown renders the digest grouped by category, most urgent first.
