@@ -282,6 +282,9 @@ func notifyRun(ctx context.Context, n notify.Notifier, spec *routine.Spec, name 
 	case rec.Fallback != "":
 		msg.Body += " · signals only, no model"
 	}
+	// A notification posted by osascript cannot be clicked, so it ends with
+	// the command that shows the details.
+	msg.Body += " → gofer routine show " + name
 	if err := n.Notify(ctx, msg); err != nil {
 		fmt.Fprintf(errOut, "gofer: warning: %v\n", err)
 	}

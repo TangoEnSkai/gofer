@@ -452,7 +452,9 @@ func newRoutineLogsCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "logs <name>",
 		Short: "Show a routine's recent runs",
-		Args:  oneName,
+		Long: "Logs lists a routine's runs, newest first. STARTED is in local time. The run ID\n" +
+			"is in UTC; pass it to `gofer routine show` to read that run's digest.",
+		Args: oneName,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return routineLogs(cmd, args[0], n)
 		},
@@ -479,7 +481,7 @@ func routineLogs(cmd *cobra.Command, name string, n int) error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "RUN\tSTATUS\tTIME\tCALLS\tTOKENS\tRESULT")
+	fmt.Fprintln(tw, "RUN\tSTARTED\tSTATUS\tTIME\tCALLS\tTOKENS\tRESULT")
 	for _, r := range recs {
 		result := notify.Summary(r.Counts)
 		if r.Status == runs.StatusFailed {
@@ -492,25 +494,30 @@ func routineLogs(cmd *cobra.Command, name string, n int) error {
 				result += " (signals only)"
 			}
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%d\t%d\t%s\n", r.ID, r.Status, r.Duration().Round(100*time.Millisecond), r.ModelCalls, r.Tokens.Total, result)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%d\t%d\t%s\n", r.ID, r.StartedAt.Local().Format("Mon 01-02 15:04"), r.Status, r.Duration().Round(100*time.Millisecond), r.ModelCalls, r.Tokens.Total, result)
 	}
 	return tw.Flush()
 }
 
 func newRoutineShowCmd() *cobra.Command {
 	return &cobra.Command{
-		Use:   "show <name>",
-		Short: "Print a routine's latest digest",
-		Args:  oneName,
+		Use:   "show <name> [run-id]",
+		Short: "Print a routine's latest digest, or an older one",
+		Long: "Show prints the digest of a routine's newest run. With a run ID, which `gofer\n" +
+			"routine logs` lists, it prints the digest of that run.",
+		Example: "  gofer routine show pr-digest\n  gofer routine show pr-digest 20260926T090000Z",
+		Args: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 2 {
+				args = args[:1]
+			}
+			return oneName(cmd, args)
+		},
 		RunE: func(cmd *cobra.Command, args []string) error {
-			store, err := routineEnvFrom(cmd.Context()).store()
-			if err != nil {
-				return err
+			id := ""
+			if len(args) == 2 {
+				id = args[1]
 			}
-			_, digest, err := store.Latest(args[0])
-			if errors.Is(err, runs.ErrNoRuns) {
-				return fmt.Errorf("no runs recorded for %s yet; run it with: gofer routine run %s", args[0], args[0])
-			}
+			_, digest, err := savedRun(cmd.Context(), args[0], id)
 			if err != nil {
 				return err
 			}
@@ -518,6 +525,27 @@ func newRoutineShowCmd() *cobra.Command {
 			return err
 		},
 	}
+}
+
+// savedRun returns the routine's run with the given ID, or its newest run when
+// id is empty. The error says what to do when there is none.
+func savedRun(ctx context.Context, name, id string) (runs.Record, string, error) {
+	store, err := routineEnvFrom(ctx).store()
+	if err != nil {
+		return runs.Record{}, "", err
+	}
+	if id != "" {
+		rec, digest, err := store.Get(name, id)
+		if errors.Is(err, runs.ErrNoRun) {
+			err = usageError(fmt.Errorf("%w; list the runs with: gofer routine logs %s -n 0", err, name))
+		}
+		return rec, digest, err
+	}
+	rec, digest, err := store.Latest(name)
+	if errors.Is(err, runs.ErrNoRuns) {
+		err = fmt.Errorf("no runs recorded for %s yet; run it with: gofer routine run %s", name, name)
+	}
+	return rec, digest, err
 }
 
 // firstLine returns the first line of s, shortened for a table cell or a

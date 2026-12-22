@@ -49,6 +49,9 @@ const maxIDAttempts = 1000
 // ErrNoRuns is returned, wrapped, by Latest when a routine has no runs.
 var ErrNoRuns = errors.New("no runs recorded")
 
+// ErrNoRun is returned, wrapped, by Get when a routine has no run of that ID.
+var ErrNoRun = errors.New("no such run")
+
 var (
 	nameRE = regexp.MustCompile(`^[a-z0-9-]+$`)
 	idRE   = regexp.MustCompile(`^[0-9]{8}T[0-9]{6}Z(-[0-9]+)?$`)
@@ -228,18 +231,51 @@ func (s Store) List(name string, n int) ([]Record, error) {
 	}
 	recs := make([]Record, 0, len(ids))
 	for _, id := range ids {
-		path := filepath.Join(dir, id+".json")
-		data, err := os.ReadFile(path)
+		rec, err := readRecord(dir, id)
 		if err != nil {
-			return nil, fmt.Errorf("runs: %w", err)
-		}
-		var rec Record
-		if err := json.Unmarshal(data, &rec); err != nil {
-			return nil, fmt.Errorf("runs: %s: %w", path, err)
+			return nil, err
 		}
 		recs = append(recs, rec)
 	}
 	return recs, nil
+}
+
+func readRecord(dir, id string) (Record, error) {
+	path := filepath.Join(dir, id+".json")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Record{}, fmt.Errorf("runs: %w", err)
+	}
+	var rec Record
+	if err := json.Unmarshal(data, &rec); err != nil {
+		return Record{}, fmt.Errorf("runs: %s: %w", path, err)
+	}
+	return rec, nil
+}
+
+// Get returns the run with the given ID and its digest. It returns an error
+// wrapping ErrNoRun when the routine has no such run, for example because
+// Prune has removed it.
+func (s Store) Get(name, id string) (Record, string, error) {
+	dir, err := s.routineDir(name)
+	if err != nil {
+		return Record{}, "", err
+	}
+	if !idRE.MatchString(id) {
+		return Record{}, "", fmt.Errorf("runs: %w: %q is not a run ID (want for example 20260926T090000Z)", ErrNoRun, id)
+	}
+	rec, err := readRecord(dir, id)
+	if errors.Is(err, fs.ErrNotExist) {
+		return Record{}, "", fmt.Errorf("runs: %w: %s has no run %s", ErrNoRun, name, id)
+	}
+	if err != nil {
+		return Record{}, "", err
+	}
+	digest, err := os.ReadFile(filepath.Join(dir, id+".md"))
+	if err != nil {
+		return Record{}, "", fmt.Errorf("runs: %w", err)
+	}
+	return rec, string(digest), nil
 }
 
 // Latest returns the newest record of the routine and its digest, which is
@@ -253,12 +289,7 @@ func (s Store) Latest(name string) (Record, string, error) {
 	if len(recs) == 0 {
 		return Record{}, "", fmt.Errorf("runs: %s: %w", name, ErrNoRuns)
 	}
-	dir, _ := s.routineDir(name)
-	digest, err := os.ReadFile(filepath.Join(dir, recs[0].ID+".md"))
-	if err != nil {
-		return Record{}, "", fmt.Errorf("runs: %w", err)
-	}
-	return recs[0], string(digest), nil
+	return s.Get(name, recs[0].ID)
 }
 
 // LastDelivered returns the newest run that delivered a digest and recorded
