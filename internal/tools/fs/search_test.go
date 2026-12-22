@@ -205,7 +205,7 @@ func fakeRipgrep(t *testing.T, w *workspace, body string) (argsFile string) {
 
 func TestGrepRipgrepInvocation(t *testing.T) {
 	w := newTestWorkspace(t, map[string]string{"sub/x.go": ""})
-	argsFile := fakeRipgrep(t, w, `printf './a.go:1:one\n./sub/b.go:2:two\n'`)
+	argsFile := fakeRipgrep(t, w, `printf './a.go\0001:one\n./sub/b.go\0002:two\n'`)
 
 	res, err := w.grep(t.Context(), grepArgs{Pattern: "-o", Glob: "*.go", IgnoreCase: true})
 	if err != nil {
@@ -216,7 +216,7 @@ func TestGrepRipgrepInvocation(t *testing.T) {
 	}
 	args := strings.Split(strings.TrimSpace(readTestFile(t, argsFile)), "\n")
 	for _, want := range [][]string{
-		{"--no-config"}, {"--line-number"}, {"--with-filename"}, {"--color", "never"},
+		{"--no-config"}, {"--line-number"}, {"--null"}, {"--with-filename"}, {"--color", "never"},
 		{"--glob", "!.git"}, {"--glob", "*.go"}, {"--ignore-case"},
 		{"--regexp", "-o", "--", "."},
 	} {
@@ -250,7 +250,7 @@ func TestGrepRipgrepExitCodes(t *testing.T) {
 	_, err = w.grep(t.Context(), grepArgs{Pattern: "x"})
 	wantErr(t, err, "something broke")
 
-	fakeRipgrep(t, w, "echo 'a.go:1:x'; echo 'rg: ./locked: Permission denied' >&2; exit 2")
+	fakeRipgrep(t, w, `printf 'a.go\0001:x\n'; echo 'rg: ./locked: Permission denied' >&2; exit 2`)
 	res, err = w.grep(t.Context(), grepArgs{Pattern: "x"})
 	if err != nil {
 		t.Fatalf("partial results: %v", err)
@@ -264,7 +264,7 @@ func TestGrepRipgrepExitCodes(t *testing.T) {
 // finish on its own.
 func TestGrepRipgrepStopsAtLimit(t *testing.T) {
 	w := newTestWorkspace(t, nil)
-	fakeRipgrep(t, w, "exec yes './a.go:1:x'")
+	fakeRipgrep(t, w, `while :; do printf './a.go\0001:x\n'; done`)
 
 	done := make(chan struct{})
 	var res grepResult

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/BurntSushi/toml"
@@ -134,16 +135,28 @@ func (c Config) IsDenied(dir string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	for _, d := range c.DenyDirs {
-		root, err := canonical(d)
-		if err != nil {
-			return false, err
-		}
-		if within(target, root) {
-			return true, nil
+	denied, err := c.DenyFunc()
+	if err != nil {
+		return false, err
+	}
+	return denied(target), nil
+}
+
+// DenyFunc returns a function that reports whether a path is equal to or
+// inside any of c.DenyDirs. It is cheap enough to call for every directory of
+// a walk, because it expects an absolute path whose symlinks the caller has
+// already resolved.
+func (c Config) DenyFunc() (func(path string) bool, error) {
+	roots := make([]string, len(c.DenyDirs))
+	for i, d := range c.DenyDirs {
+		var err error
+		if roots[i], err = canonical(d); err != nil {
+			return nil, err
 		}
 	}
-	return false, nil
+	return func(path string) bool {
+		return slices.ContainsFunc(roots, func(root string) bool { return within(path, root) })
+	}, nil
 }
 
 // within reports whether path is root or lies inside it. Both must be clean

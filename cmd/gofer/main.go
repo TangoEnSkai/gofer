@@ -8,6 +8,8 @@ import (
 	"os"
 
 	"github.com/spf13/cobra"
+
+	"github.com/TangoEnSkai/gofer/internal/termtext"
 )
 
 // version is overridden at build time via -ldflags "-X main.version=...".
@@ -32,7 +34,8 @@ func run(cmd *cobra.Command, args []string, stdout, stderr io.Writer) int {
 	cmd.SetOut(stdout)
 	cmd.SetErr(stderr)
 	if err := cmd.Execute(); err != nil {
-		fmt.Fprintln(stderr, "gofer:", err)
+		// An error may quote a server or a tool.
+		fmt.Fprintln(stderr, "gofer:", termtext.Clean(err.Error()))
 		var ce *codeError
 		if errors.As(err, &ce) {
 			return ce.code

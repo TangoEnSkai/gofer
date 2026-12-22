@@ -68,7 +68,7 @@ func (w *workspace) glob(ctx context.Context, in globArgs) (globResult, error) {
 			return nil // skip unreadable entries
 		}
 		if d.IsDir() {
-			if d.Name() == ".git" && p != dir {
+			if d.Name() == ".git" && p != dir || w.denied(p) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -180,6 +180,7 @@ func (w *workspace) grepRipgrep(ctx context.Context, in grepArgs, target string,
 	args := []string{
 		"--no-config", "--no-heading", "--with-filename", "--line-number", "--color", "never",
 		"--sort", "path", "--hidden", "--glob", "!.git",
+		"--null", // ends the file name with a NUL, so it can be told from the text
 		"--max-columns", fmt.Sprint(maxMatchLen), "--max-columns-preview",
 	}
 	if in.IgnoreCase {
@@ -211,12 +212,20 @@ func (w *workspace) grepRipgrep(ctx context.Context, in grepArgs, target string,
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(nil, maxRipgrepLineLen)
 	for sc.Scan() {
+		file, match, ok := strings.Cut(sc.Text(), "\x00")
+		if !ok {
+			continue
+		}
+		file = strings.TrimPrefix(file, "./")
+		if w.denied(filepath.Join(w.root, file)) {
+			continue
+		}
 		if len(matches) == limit {
 			truncated = true
 			cancel() // stop ripgrep; its exit status no longer matters
 			break
 		}
-		matches = append(matches, strings.TrimPrefix(sc.Text(), "./"))
+		matches = append(matches, file+":"+match)
 	}
 	scanErr := sc.Err()
 	err = cmd.Wait()
@@ -260,7 +269,7 @@ func (w *workspace) grepGo(ctx context.Context, re *regexp.Regexp, glob, target 
 			return nil
 		}
 		if d.IsDir() {
-			if d.Name() == ".git" && p != target {
+			if d.Name() == ".git" && p != target || w.denied(p) {
 				return filepath.SkipDir
 			}
 			return nil

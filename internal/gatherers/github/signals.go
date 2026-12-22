@@ -6,6 +6,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/TangoEnSkai/gofer/internal/termtext"
 	"github.com/TangoEnSkai/gofer/internal/tools/gh"
 )
 
@@ -194,7 +195,8 @@ func trim(s string, n int) string {
 	return strings.TrimSpace(string(r[:n-1])) + "…"
 }
 
-// oneLine collapses runs of whitespace, including newlines, to one space.
+// oneLine collapses runs of whitespace, including newlines, to one space and
+// makes the rest safe to print: digests are read in a terminal.
 func oneLine(s string) string {
-	return strings.Join(strings.Fields(s), " ")
+	return termtext.Clean(strings.Join(strings.Fields(s), " "))
 }
