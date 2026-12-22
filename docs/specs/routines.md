@@ -43,6 +43,7 @@ gatherer: github.my_open_prs    # registered Go gatherer (ADR-0007)
 with:                           # gatherer parameters, validated by the gatherer
   limit: 300                    # max 1000; newest first, so a low limit drops the stalest PRs
   stale_after_days: 14
+  send_private: false   # true lets the judge see private repositories (ADR-0010)
 schedule: "0 9 * * 1-5"         # 5-field cron subset, local time
 model: gemini-flash-latest      # optional override
 prompt: |                       # optional extra guidance appended to the judge instruction

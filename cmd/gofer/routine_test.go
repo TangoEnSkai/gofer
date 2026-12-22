@@ -958,8 +958,13 @@ func TestRoutineExcludesOwners(t *testing.T) {
 			if _, stderr, code := executeEnv(t, a, f.env, append([]string{"--config", cfg}, args...)...); code != 0 {
 				t.Fatalf("exit code = %d, stderr = %s", code, stderr)
 			}
-			if len(searches) != 1 || !slices.Equal(searches[0][len(searches[0])-2:], []string{"--", "-org:secret-corp"}) {
-				t.Errorf("searches = %q, want one ending in -- -org:secret-corp", searches)
+			if len(searches) != 2 {
+				t.Errorf("searches = %q, want one for all and one for public repositories", searches)
+			}
+			for _, s := range searches {
+				if !slices.Equal(s[len(s)-2:], []string{"--", "-org:secret-corp"}) {
+					t.Errorf("search %q does not end in -- -org:secret-corp", s)
+				}
 			}
 		})
 	}
