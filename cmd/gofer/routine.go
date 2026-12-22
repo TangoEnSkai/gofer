@@ -14,6 +14,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/TangoEnSkai/gofer/internal/config"
 	"github.com/TangoEnSkai/gofer/internal/credentials"
 	"github.com/TangoEnSkai/gofer/internal/gatherers/github"
 	"github.com/TangoEnSkai/gofer/internal/launchd"
@@ -77,10 +78,11 @@ func (e routineEnv) store() (runs.Store, error) {
 	return runs.Store{Dir: dir}, nil
 }
 
-// registry returns the registered gatherers.
-func (e routineEnv) registry() (*routine.Registry, error) {
+// registry returns the registered gatherers. They never query cfg's excluded
+// owners.
+func (e routineEnv) registry(cfg config.Config) (*routine.Registry, error) {
 	var reg routine.Registry
-	if err := reg.Register(github.New(gh.New(e.gh))); err != nil {
+	if err := reg.Register(github.New(gh.New(e.gh).Excluding(cfg.ExcludeOwners...))); err != nil {
 		return nil, err
 	}
 	return &reg, nil
@@ -167,7 +169,12 @@ func (a *app) routineAdd(cmd *cobra.Command, name string, fromBundled, force boo
 	if err != nil {
 		return err
 	}
-	reg, err := env.registry()
+	// The scheduled runs load the same config, so an invalid one stops here.
+	cfg, err := a.loadConfig()
+	if err != nil {
+		return usageError(err)
+	}
+	reg, err := env.registry(cfg)
 	if err != nil {
 		return err
 	}

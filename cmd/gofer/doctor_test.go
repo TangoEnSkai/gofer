@@ -25,6 +25,7 @@ func TestDoctorOK(t *testing.T) {
 		"credentials  env:GEMINI_API_KEY",
 		"keychain     key found",
 		"workdir      allowed",
+		"excluded     no GitHub owners",
 		"gh           logged in",
 		"binary       "+homebrewGofer,
 		"routines     none",
@@ -113,13 +114,14 @@ func TestDoctorBinary(t *testing.T) {
 }
 
 func TestDoctorConfigAndModelOverride(t *testing.T) {
-	cfg := writeConfig(t, `model = "gemini-2.5-flash-lite"`)
+	cfg := writeConfig(t, "model = \"gemini-2.5-flash-lite\"\nexclude_owners = [\"Secret-Corp\", \"other\"]")
 
 	stdout, _, code := runDoctor(t, testApp(t), "--config", cfg)
 	if code != 0 {
 		t.Fatalf("exit code = %d, want 0", code)
 	}
-	assertRows(t, stdout, "config       "+cfg, "model        gemini-2.5-flash-lite")
+	assertRows(t, stdout, "config       "+cfg, "model        gemini-2.5-flash-lite",
+		"excluded     Secret-Corp, other (GitHub owners gofer never queries)")
 
 	stdout, _, _ = runDoctor(t, testApp(t), "--config", cfg, "--model", "gemini-2.5-pro")
 	assertRows(t, stdout, "model        gemini-2.5-pro (--model)")

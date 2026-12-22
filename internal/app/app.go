@@ -120,7 +120,7 @@ type BuildOptions struct {
 	// ratelimit.NewLimiter(cfg.Limits.RequestsPerMinute).
 	Limiter *rate.Limiter
 	// GitHub backs the github tool. Nil means gh.New(nil), which runs the gh
-	// binary on each call.
+	// binary on each call. Build adds the config's excluded owners to either.
 	GitHub *gh.Client
 }
 
@@ -191,6 +191,7 @@ func Build(ctx context.Context, cfg config.Config, mode Mode, opts BuildOptions)
 	if ghc == nil {
 		ghc = gh.New(nil)
 	}
+	ghc = ghc.Excluding(cfg.ExcludeOwners...)
 	tools, err := buildTools(dir, mode, opts.AllowWrites, ghc)
 	if err != nil {
 		return nil, err

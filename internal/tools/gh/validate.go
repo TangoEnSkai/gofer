@@ -29,8 +29,8 @@ func checkRepo(repo string) error {
 	return nil
 }
 
-func checkItem(repo string, number int) error {
-	if err := checkRepo(repo); err != nil {
+func (c *Client) checkItem(repo string, number int) error {
+	if err := c.checkRepo(repo); err != nil {
 		return err
 	}
 	if number <= 0 {

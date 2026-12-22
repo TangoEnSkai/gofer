@@ -32,7 +32,7 @@ func newRoutineRunCmd(a *app) *cobra.Command {
 		Args:    oneName,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if dryRun {
-				return routineDryRun(cmd, args[0])
+				return a.routineDryRun(cmd, args[0])
 			}
 			return a.routineRun(cmd, args[0], noNotify)
 		},
@@ -42,10 +42,15 @@ func newRoutineRunCmd(a *app) *cobra.Command {
 	return cmd
 }
 
-// routineDryRun prints what the judge would see. It needs no API key.
-func routineDryRun(cmd *cobra.Command, name string) error {
+// routineDryRun prints what the judge would see. It needs no API key, but it
+// does query GitHub, so it applies the config's excluded owners.
+func (a *app) routineDryRun(cmd *cobra.Command, name string) error {
 	ctx := cmd.Context()
 	env := routineEnvFrom(ctx)
+	cfg, err := a.loadConfig()
+	if err != nil {
+		return usageError(err)
+	}
 	dir, err := routine.DefaultDir()
 	if err != nil {
 		return err
@@ -54,7 +59,7 @@ func routineDryRun(cmd *cobra.Command, name string) error {
 	if err != nil {
 		return err
 	}
-	reg, err := env.registry()
+	reg, err := env.registry(cfg)
 	if err != nil {
 		return err
 	}
@@ -155,7 +160,7 @@ func (a *app) execRoutine(ctx context.Context, env routineEnv, name string) (o o
 	if limiter == nil {
 		limiter = ratelimit.NewLimiter(cfg.Limits.RequestsPerMinute)
 	}
-	reg, err := env.registry()
+	reg, err := env.registry(cfg)
 	if err != nil {
 		o.err = err
 		return o

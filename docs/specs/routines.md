@@ -76,7 +76,11 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
 ### `github.my_open_prs` (S1)
 
 1. **list** — `gh.Client.SearchMyOpenPRs(limit)` (#19). Hard error if `gh` is
-   missing or unauthenticated (pointless to continue).
+   missing or unauthenticated (pointless to continue). The config's
+   `exclude_owners` are left out by the query itself
+   ([ADR-0009](../decisions/0009-excluded-owners.md)); the digest says so
+   without naming them. `add`, `run`, and `run --dry-run` all load the config
+   first, so an invalid one stops them before GitHub is queried.
 2. **detail** — `ParallelWorker`, `maxConcurrency` 4: per PR,
    `PRView` + `PRChecks`. Transient failures retried inside the function
    (3 attempts, backoff); final failure → `{ok:false, error}`.

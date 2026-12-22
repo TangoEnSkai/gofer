@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -19,10 +20,15 @@ const (
 	DefaultRequestsPerMinute = 10
 )
 
+// ownerRE matches GitHub account names, including managed users, whose names
+// contain an underscore.
+var ownerRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$`)
+
 // Config is gofer's user configuration.
 //
 //	model = "gemini-flash-latest"
 //	deny_dirs = ["~/work"]
+//	exclude_owners = ["example-corp"]
 //
 //	[limits]
 //	requests_per_minute = 10
@@ -32,7 +38,10 @@ type Config struct {
 	// DenyDirs lists directories whose contents must never be sent to the
 	// model (free-tier data-use guard). Load expands a leading "~".
 	DenyDirs []string `toml:"deny_dirs"`
-	Limits   Limits   `toml:"limits"`
+	// ExcludeOwners lists GitHub organisations and users whose repositories
+	// gofer must never query (ADR-0009). Case does not matter.
+	ExcludeOwners []string `toml:"exclude_owners"`
+	Limits        Limits   `toml:"limits"`
 }
 
 // Limits bounds gofer's use of the model API.
@@ -104,6 +113,11 @@ func (c *Config) normalize() error {
 			return fmt.Errorf("deny_dirs entry %q must be an absolute path or start with ~/", d)
 		}
 		c.DenyDirs[i] = filepath.Clean(p)
+	}
+	for _, o := range c.ExcludeOwners {
+		if !ownerRE.MatchString(o) {
+			return fmt.Errorf("exclude_owners entry %q must be a GitHub organisation or user name, without a repository or URL", o)
+		}
 	}
 	return nil
 }

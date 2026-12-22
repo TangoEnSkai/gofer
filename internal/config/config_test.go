@@ -67,6 +67,7 @@ func TestLoad(t *testing.T) {
 	path := writeConfig(t, `
 model = "gemini-2.5-pro"
 deny_dirs = ["~/work", "~", "/opt/secret/"]
+exclude_owners = ["Secret-Corp", "octo_emu"]
 
 [limits]
 requests_per_minute = 5
@@ -76,9 +77,10 @@ requests_per_minute = 5
 		t.Fatal(err)
 	}
 	want := Config{
-		Model:    "gemini-2.5-pro",
-		DenyDirs: []string{filepath.Join(home, "work"), home, "/opt/secret"},
-		Limits:   Limits{RequestsPerMinute: 5},
+		Model:         "gemini-2.5-pro",
+		DenyDirs:      []string{filepath.Join(home, "work"), home, "/opt/secret"},
+		ExcludeOwners: []string{"Secret-Corp", "octo_emu"},
+		Limits:        Limits{RequestsPerMinute: 5},
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Errorf("Load() = %+v, want %+v", cfg, want)
@@ -108,6 +110,10 @@ func TestLoadErrors(t *testing.T) {
 		"zero rpm":         {"[limits]\nrequests_per_minute = 0", "must be positive"},
 		"relative deny":    {`deny_dirs = ["work"]`, "must be an absolute path"},
 		"other user tilde": {`deny_dirs = ["~bob/work"]`, "must be an absolute path"},
+		"excluded repo":    {`exclude_owners = ["secret-corp/app"]`, "without a repository or URL"},
+		"empty owner":      {`exclude_owners = [""]`, "must be a GitHub organisation or user name"},
+		"query injection":  {`exclude_owners = ["x org:y"]`, "must be a GitHub organisation or user name"},
+		"owner typo key":   {`exclude_owner = ["secret-corp"]`, "unknown key(s): exclude_owner"},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
