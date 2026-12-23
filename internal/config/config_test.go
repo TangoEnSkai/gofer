@@ -239,3 +239,39 @@ func TestIsDeniedExpandsHome(t *testing.T) {
 		t.Error("IsDenied did not expand ~ in a hand-built Config")
 	}
 }
+
+// macOS opens a directory by its name in either Unicode form, so deny_dirs
+// has to match in either form too.
+func TestDenyFuncUnicodeForms(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("only macOS file systems ignore the Unicode form")
+	}
+	names := []string{"\uc5c5\ubb34", "\u110b\u1165\u11b8\u1106\u116e"} // one word, composed and decomposed
+	for _, onDisk := range names {
+		base, err := filepath.EvalSymlinks(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Mkdir(filepath.Join(base, onDisk), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for _, inConfig := range names {
+			cfg := Config{DenyDirs: []string{filepath.Join(base, inConfig)}}
+			denied, err := cfg.DenyFunc()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, asked := range names {
+				if !denied(filepath.Join(base, asked, "plan.md")) {
+					t.Errorf("not denied: %+q on disk, %+q in the config, %+q asked for", onDisk, inConfig, asked)
+				}
+				if ok, err := cfg.IsDenied(filepath.Join(base, asked)); err != nil || !ok {
+					t.Errorf("IsDenied(%+q) = %v, %v", asked, ok, err)
+				}
+			}
+			if denied(filepath.Join(base, inConfig+"2")) {
+				t.Error("a directory with a longer name is denied")
+			}
+		}
+	}
+}

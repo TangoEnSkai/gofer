@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"golang.org/x/text/unicode/norm"
 )
 
 // Defaults applied when the config file omits a value.
@@ -162,11 +163,19 @@ func (c Config) DenyFunc() (func(path string) bool, error) {
 // within reports whether path is root or lies inside it. Both must be clean
 // absolute paths.
 func within(path, root string) bool {
-	if runtime.GOOS == "darwin" {
-		path, root = strings.ToLower(path), strings.ToLower(root)
-	}
+	path, root = fold(path), fold(root)
 	rel, err := filepath.Rel(root, path)
 	return err == nil && filepath.IsLocal(rel)
+}
+
+// fold maps names that macOS treats as the same file to the same string. APFS
+// ignores case, and whether a letter such as "é" or "업" is stored as one code
+// point or as several.
+func fold(path string) string {
+	if runtime.GOOS != "darwin" {
+		return path
+	}
+	return strings.ToLower(norm.NFC.String(path))
 }
 
 // canonical returns p as a clean absolute path with symlinks resolved for its
