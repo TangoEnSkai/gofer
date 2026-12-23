@@ -84,10 +84,13 @@ func judgeSchema() *genai.Schema {
 }
 
 // prompt renders the judge's input: a short preamble and the PRs as compact
-// JSON inside a delimited block.
-func (r *run) prompt(_ agent.Context, prs []prInfo) (string, error) {
-	if prs == nil {
-		prs = []prInfo{}
+// JSON inside a delimited block. Withheld PRs are not mentioned at all.
+func (r *run) prompt(_ agent.Context, all []prInfo) (string, error) {
+	prs := make([]prInfo, 0, len(all))
+	for _, pr := range all {
+		if !r.withheld(pr.URL) {
+			prs = append(prs, pr)
+		}
 	}
 	// json.Marshal escapes <, > and & (see dataTag).
 	data, err := json.Marshal(prs)
@@ -126,7 +129,7 @@ type entry struct {
 // render turns the judge's answer into the digest. It trusts only what was
 // gathered: URLs the judge made up are dropped and reported, duplicates are
 // ignored, unknown categories become fyi, and PRs the judge left out are
-// added as fyi.
+// added as fyi. PRs withheld from the judge are sorted by the fixed rules.
 func (r *run) render(judged json.RawMessage) (routine.Digest, error) {
 	var ans struct {
 		Headline string       `json:"headline"`
@@ -142,7 +145,9 @@ func (r *run) render(judged json.RawMessage) (routine.Digest, error) {
 
 	index := make(map[string]int, len(prs))
 	for i, pr := range prs {
-		index[pr.URL] = i
+		if !r.withheld(pr.URL) {
+			index[pr.URL] = i
+		}
 	}
 	placed := make([]bool, len(prs))
 	groups := map[string][]entry{}
@@ -163,14 +168,41 @@ func (r *run) render(judged json.RawMessage) (routine.Digest, error) {
 		}
 		groups[cat] = append(groups[cat], entry{pr: prs[i], reason: oneLine(it.Reason), nextAction: oneLine(it.NextAction)})
 	}
+	withheld, urgent := 0, false
 	for i, pr := range prs {
-		if !placed[i] {
+		switch {
+		case placed[i]:
+		case r.withheld(pr.URL):
+			withheld++
+			cat, e := classify(pr)
+			groups[cat] = append(groups[cat], e)
+			urgent = urgent || cat == needsAction
+		default:
 			groups[fyi] = append(groups[fyi], entry{pr: pr, reason: "Not classified by the judge."})
 		}
 	}
 	d.Headline = oneLine(ans.Headline)
-	r.finish(&d, groups, nil)
+	if urgent || withheld > 0 && withheld == len(prs) {
+		// The judge's headline does not know about them.
+		d.Headline = signalsHeadline(groups)
+	}
+	r.finish(&d, groups, r.withheldNote(withheld))
 	return d, nil
+}
+
+// withheldNote tells the reader which pull requests the judge did not see.
+func (r *run) withheldNote(n int) []string {
+	r.mu.Lock()
+	err := r.publicErr
+	r.mu.Unlock()
+	switch {
+	case n == 0:
+		return nil
+	case err != nil:
+		return []string{fmt.Sprintf("gofer could not find out which repositories are public (%s), so the model was told about none of them. Fixed rules sorted this list, and nobody read the comments.",
+			strings.TrimSuffix(oneLine(err.Error()), "."))}
+	}
+	return []string{fmt.Sprintf("Pull requests in private repositories: %d. The model was not told about them. Fixed rules sorted them, and nobody read their comments. `with.%s: true` in the routine spec changes that.", n, paramSendPrivate)}
 }
 
 // newDigest returns the gathered PRs and a digest that lists the ones whose

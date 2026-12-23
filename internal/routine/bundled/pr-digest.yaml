@@ -9,5 +9,9 @@ with:
   # for. The digest notes when the limit was reached. Max 1000.
   limit: 300
   stale_after_days: 14
+  # Pull requests in private repositories are sorted by fixed rules on this Mac.
+  # With true, their text is sent to the model like that of public ones. The
+  # Gemini free tier may use prompts to improve products.
+  send_private: false
 schedule: "0 9 * * 1-5"
 notify: on-action
