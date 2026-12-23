@@ -109,7 +109,7 @@ type Policy string
 const (
 	Always    Policy = "always"     // every run
 	OnFailure Policy = "on-failure" // failed runs
-	OnAction  Policy = "on-action"  // failed runs and runs with needs_action or stale_risk items
+	OnAction  Policy = "on-action"  // failed runs and runs whose digest has something to do or something new
 	Never     Policy = "never"
 )
 
@@ -125,9 +125,10 @@ func ParsePolicy(s string) (Policy, error) {
 // statusFailed is the run status (runs.StatusFailed) that counts as a failure.
 const statusFailed = "failed"
 
-// ShouldNotify reports whether a run with status and per-category item counts
-// warrants a notification under p. A "partial" run is not a failure.
-func ShouldNotify(p Policy, status string, counts map[string]int) bool {
+// ShouldNotify reports whether a run with status warrants a notification
+// under p. attention is routine.Digest.Attention. A "partial" run is not a
+// failure.
+func ShouldNotify(p Policy, status string, attention bool) bool {
 	failed := status == statusFailed
 	switch p {
 	case Always:
@@ -135,7 +136,7 @@ func ShouldNotify(p Policy, status string, counts map[string]int) bool {
 	case OnFailure:
 		return failed
 	case OnAction:
-		return failed || counts["needs_action"] > 0 || counts["stale_risk"] > 0
+		return failed || attention
 	}
 	return false
 }
@@ -144,6 +145,8 @@ func ShouldNotify(p Policy, status string, counts map[string]int) bool {
 // singular and plural labels.
 var categories = []struct{ key, one, many string }{
 	{"needs_action", "needs action", "need action"},
+	{"closed", "closed", "closed"},
+	{"merged", "merged", "merged"},
 	{"stale_risk", "stale risk", "stale risks"},
 	{"waiting_on_maintainer", "waiting on maintainer", "waiting on maintainer"},
 	{"ready_to_merge", "ready to merge", "ready to merge"},

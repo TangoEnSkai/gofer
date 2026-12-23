@@ -283,6 +283,47 @@ func TestRoutineRun(t *testing.T) {
 	}
 }
 
+// Each run compares itself with the last delivered one: a merged pull request
+// is reported once, and a run without anything to do or new does not notify.
+func TestRoutineRunReportsChanges(t *testing.T) {
+	a := testApp(t)
+	f := newRoutineFakes(t)
+	writeBundledSpec(t)
+	a.resolveCredential = func(context.Context) (credentials.Credential, error) {
+		return credentials.Credential{}, credentials.ErrNotFound
+	}
+	answer, run := f.env.gh, 0
+	f.env.gh = func(ctx context.Context, args ...string) ([]byte, error) {
+		out, err := answer(ctx, args...)
+		if run > 0 && args[0] == "search" { // octo/a#1 is not open any more
+			return []byte("[" + string(out[strings.LastIndex(string(out), `{"number"`):])), err
+		}
+		if run > 0 && args[0] == "pr" && args[1] == "view" && args[len(args)-1] == "1" {
+			return bytes.Replace(out, []byte("OPEN"), []byte("MERGED"), 1), err
+		}
+		return out, err
+	}
+	wantBody := []string{"1 needs action", "1 merged", ""}
+	for ; run < 3; run++ {
+		f.env.now = func() time.Time { return testNow.AddDate(0, 0, run) }
+		sent := len(f.notes.sent())
+		stdout, stderr, code := executeEnv(t, a, f.env, "routine", "run", "pr-digest")
+		if code != 0 {
+			t.Fatalf("run %d: exit code %d: %s", run, code, stderr)
+		}
+		got := f.notes.sent()[sent:]
+		if wantBody[run] == "" {
+			if len(got) != 0 || strings.Contains(stdout, "Merged") {
+				t.Errorf("run %d has nothing new, but it notified %+v:\n%s", run, got, stdout)
+			}
+			continue
+		}
+		if len(got) != 1 || !strings.Contains(got[0].Body, wantBody[run]) {
+			t.Errorf("run %d: notifications = %+v, want one with %q:\n%s", run, got, wantBody[run], stdout)
+		}
+	}
+}
+
 func TestRoutineRunModelPrecedence(t *testing.T) {
 	a := testApp(t)
 	f := newRoutineFakes(t)
