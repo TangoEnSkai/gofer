@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -430,17 +431,224 @@ func TestRoutineRunBadJudgeStillFails(t *testing.T) {
 	}
 }
 
+// A person who mistypes a name reads the error. For a scheduled run nobody is
+// there, so it is recorded and, by the default policy, notified.
 func TestRoutineRunMissingSpec(t *testing.T) {
+	for _, scheduled := range []bool{false, true} {
+		a := testApp(t)
+		f := newRoutineFakes(t)
+		args := []string{"routine", "run", "pr-digest"}
+		want := 0
+		if scheduled {
+			args, want = append(args, "--scheduled"), 1
+		}
+		_, stderr, code := executeEnv(t, a, f.env, args...)
+		if code != exitUsage || !strings.Contains(stderr, "gofer routine add pr-digest --from-bundled") {
+			t.Errorf("scheduled=%v: exit code = %d, stderr = %q; want 2 and an add hint", scheduled, code, stderr)
+		}
+		recs, err := f.store.List("pr-digest", 0)
+		if err != nil || len(recs) != want {
+			t.Errorf("scheduled=%v: %d records, %v; want %d", scheduled, len(recs), err, want)
+		}
+		if got := f.notes.sent(); len(got) != want || want == 1 && got[0].Subtitle != "Run failed" {
+			t.Errorf("scheduled=%v: notifications = %+v, want %d", scheduled, got, want)
+		}
+	}
+}
+
+// Only a scheduled run waits for the network; its record says what started it.
+func TestRoutineRunWaitsForGitHub(t *testing.T) {
+	offline := errors.New("error connecting to api.github.com")
+	for name, tc := range map[string]struct {
+		scheduled   bool
+		failures    int // probes that fail before GitHub is reachable
+		wantProbes  int
+		wantStatus  string
+		wantTrigger string
+		wantLog     string
+	}{
+		"manual":           {false, 0, 0, runs.StatusOK, runs.TriggerManual, ""},
+		"online":           {true, 0, 1, runs.StatusOK, runs.TriggerSchedule, ""},
+		"online later":     {true, 3, 4, runs.StatusOK, runs.TriggerSchedule, "GitHub is reachable after"},
+		"offline for ever": {true, 1 << 30, -1, runs.StatusFailed, runs.TriggerSchedule, "still not reachable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := testApp(t)
+			f := newRoutineFakes(t)
+			f.env.wait, f.env.poll = 100*time.Millisecond, time.Millisecond
+			writeBundledSpec(t)
+			var modelName string
+			withJudge(a, &modelName, llmtest.Text(judgeJSON))
+			probes, answer := 0, f.env.gh
+			f.env.gh = func(ctx context.Context, args ...string) ([]byte, error) {
+				if slices.Contains(args, "rate_limit") {
+					probes++
+				}
+				if tc.scheduled && probes <= tc.failures {
+					return nil, offline
+				}
+				return answer(ctx, args...)
+			}
+			args := []string{"routine", "run", "pr-digest"}
+			if tc.scheduled {
+				args = append(args, "--scheduled")
+			}
+			_, stderr, _ := executeEnv(t, a, f.env, args...)
+			rec, _, err := f.store.Latest("pr-digest")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.Status != tc.wantStatus || rec.Trigger != tc.wantTrigger {
+				t.Errorf("status %q, trigger %q; want %q, %q", rec.Status, rec.Trigger, tc.wantStatus, tc.wantTrigger)
+			}
+			if tc.wantProbes >= 0 && probes != tc.wantProbes || tc.wantProbes < 0 && probes < 2 {
+				t.Errorf("asked %d times, want %d", probes, tc.wantProbes)
+			}
+			if !strings.Contains(stderr, tc.wantLog) || tc.wantLog == "" && strings.Contains(stderr, "reachable") {
+				t.Errorf("stderr = %q, want %q", stderr, tc.wantLog)
+			}
+		})
+	}
+}
+
+// Waiting does not help when gh is not logged in.
+func TestRoutineRunDoesNotWaitForLogin(t *testing.T) {
 	a := testApp(t)
 	f := newRoutineFakes(t)
-	_, stderr, code := executeEnv(t, a, f.env, "routine", "run", "pr-digest")
-	if code != exitFailure || !strings.Contains(stderr, "gofer routine add pr-digest --from-bundled") {
-		t.Errorf("exit code = %d, stderr = %q; want 1 and an add hint", code, stderr)
+	f.env.wait, f.env.poll = time.Hour, time.Hour
+	writeBundledSpec(t)
+	withJudge(a, new(string))
+	f.env.gh = fakeGH(&gh.ExitError{Code: 4, Stderr: "please run:  gh auth login"})
+	if _, stderr, code := executeEnv(t, a, f.env, "routine", "run", "pr-digest", "--scheduled"); code != exitFailure || !strings.Contains(stderr, "gh is not authenticated") {
+		t.Errorf("exit code = %d, stderr = %q", code, stderr)
 	}
-	// On-action is the default, so a run that could not even load its spec
-	// still notifies.
-	if got := f.notes.sent(); len(got) != 1 || got[0].Subtitle != "Run failed" {
-		t.Errorf("notifications = %+v", got)
+}
+
+// launchd stops a job with SIGTERM. The run is recorded, and nobody is
+// notified about something they did themselves.
+func TestRoutineRunRecordsTermination(t *testing.T) {
+	a := testApp(t)
+	f := newRoutineFakes(t)
+	writeBundledSpec(t)
+	withJudge(a, new(string))
+	answer := f.env.gh
+	f.env.gh = func(ctx context.Context, args ...string) ([]byte, error) {
+		if args[0] != "search" {
+			return answer(ctx, args...)
+		}
+		if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+			t.Error(err)
+		}
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	if _, _, code := executeEnv(t, a, f.env, "routine", "run", "pr-digest", "--scheduled"); code != exitFailure {
+		t.Errorf("exit code = %d, want 1", code)
+	}
+	rec, _, err := f.store.Latest("pr-digest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.Status != runs.StatusFailed || !strings.Contains(rec.Error, "the run was stopped (terminated") {
+		t.Errorf("record = %+v", rec)
+	}
+	if got := f.notes.sent(); len(got) != 0 {
+		t.Errorf("notifications = %+v, want none", got)
+	}
+}
+
+// Every scheduled time appears with its run, or without one. testNow is the
+// clock; the bundled routine runs on weekdays at 09:00.
+func TestRoutineStats(t *testing.T) {
+	a := testApp(t)
+	f := newRoutineFakes(t)
+	stdout, _, code := executeEnv(t, a, f.env, "routine", "add", "pr-digest", "--from-bundled")
+	if code != 0 {
+		t.Fatalf("add: exit code = %d, %s", code, stdout)
+	}
+	// Thursday 2026-10-01 to Wednesday 2026-10-07, 09:10 local time.
+	at := func(day, hour, min int) time.Time { return time.Date(2026, 10, day, hour, min, 0, 0, time.Local) }
+	f.env.now = func() time.Time { return at(7, 9, 10) }
+	plist, err := f.env.launchd.PlistPath("pr-digest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Installed again yesterday: that must not hide the earlier runs.
+	if err := os.Chtimes(plist, at(6, 12, 0), at(6, 12, 0)); err != nil {
+		t.Fatal(err)
+	}
+	save := func(start time.Time, trigger, status, fallback, errText string) {
+		t.Helper()
+		if _, err := f.store.Save(runs.Record{
+			Routine: "pr-digest", StartedAt: start, FinishedAt: start.Add(time.Second),
+			Trigger: trigger, Status: status, Fallback: fallback, Error: errText, Headline: "1 to act on",
+		}, "digest\n"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(at(1, 9, 0).Add(2*time.Second), runs.TriggerSchedule, runs.StatusOK, "", "")
+	save(at(2, 11, 42), runs.TriggerSchedule, runs.StatusPartial, "no key", "") // after wake
+	save(at(5, 9, 0), runs.TriggerSchedule, runs.StatusFailed, "", "offline\nmore")
+	save(at(6, 9, 30), runs.TriggerManual, runs.StatusOK, "", "") // does not count
+
+	stdout, stderr, code := executeEnv(t, a, f.env, "routine", "stats", "pr-digest")
+	want := `pr-digest: 2 of 5 scheduled runs delivered since Thu 2026-10-01 09:00
+SCHEDULED             RESULT   STARTED  DETAIL
+Thu 2026-10-01 09:00  ok       09:00    1 to act on
+Fri 2026-10-02 09:00  partial  11:42    1 to act on (signals only)
+Mon 2026-10-05 09:00  failed   09:00    offline
+Tue 2026-10-06 09:00  no run   -        the Mac was off, asleep until the next run, or logged out
+Wed 2026-10-07 09:00  pending  -        may still be running
+`
+	if code != 0 || stdout != want {
+		t.Errorf("exit code = %d, stderr = %q, stdout:\n%s\nwant:\n%s", code, stderr, stdout, want)
+	}
+	if stdout, _, _ := executeEnv(t, a, f.env, "routine", "stats", "pr-digest", "--days", "1"); !strings.HasPrefix(stdout, "pr-digest: 0 of 1 ") {
+		t.Errorf("--days 1:\n%s", stdout)
+	}
+}
+
+func TestRoutineStatsNotScheduled(t *testing.T) {
+	a := testApp(t)
+	f := newRoutineFakes(t)
+	writeBundledSpec(t)
+	stdout, _, code := executeEnv(t, a, f.env, "routine", "stats", "pr-digest")
+	if code != 0 || !strings.Contains(stdout, "gofer routine add pr-digest") {
+		t.Errorf("exit code = %d, stdout = %q", code, stdout)
+	}
+}
+
+// A full history has lost its oldest runs; they were not missed.
+func TestTrackedSinceFullHistory(t *testing.T) {
+	recs := make([]runs.Record, runs.DefaultKeep) // newest first
+	for i := range recs {
+		recs[i] = runs.Record{Trigger: runs.TriggerManual, StartedAt: testNow.Add(-time.Duration(i) * time.Hour)}
+	}
+	m := launchd.Manager{AgentsDir: t.TempDir(), UID: 501}
+	path, err := m.PlistPath("x")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	old := testNow.AddDate(0, -6, 0)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := trackedSince(m, "x", recs); !ok || !got.Equal(recs[len(recs)-1].StartedAt.Truncate(time.Minute)) {
+		t.Errorf("trackedSince = %v, %v; want the oldest kept run", got, ok)
+	}
+	if got, ok := trackedSince(m, "x", recs[:5]); !ok || !got.Equal(old) {
+		t.Errorf("trackedSince = %v, %v; want the installation", got, ok)
+	}
+}
+
+func TestUnknownSubcommandSuggests(t *testing.T) {
+	a := testApp(t)
+	f := newRoutineFakes(t)
+	if _, stderr, code := executeEnv(t, a, f.env, "routine", "rnu", "pr-digest"); code != exitUsage || !strings.Contains(stderr, `unknown command "rnu" for "gofer routine"; did you mean run?`) {
+		t.Errorf("exit code = %d, stderr = %q", code, stderr)
 	}
 }
 
@@ -524,7 +732,7 @@ func TestRoutineAddAndRemove(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{
-		"<string>" + homebrewGofer + "</string>\n\t\t<string>routine</string>\n\t\t<string>run</string>\n\t\t<string>pr-digest</string>",
+		"<string>" + homebrewGofer + "</string>\n\t\t<string>routine</string>\n\t\t<string>run</string>\n\t\t<string>pr-digest</string>\n\t\t<string>--scheduled</string>",
 		"<key>Weekday</key>\n\t\t\t<integer>5</integer>",
 		"<key>XDG_CONFIG_HOME</key>\n\t\t<string>" + os.Getenv("XDG_CONFIG_HOME") + "</string>",
 		"<string>" + filepath.Join(os.Getenv("XDG_STATE_HOME"), "gofer", "logs", "pr-digest.log") + "</string>",
@@ -717,6 +925,8 @@ func TestRoutineUsageErrors(t *testing.T) {
 		{"routine", "logs", "pr-digest", "-n", "-1"},
 		{"routine", "list", "extra"},
 		{"routine", "run", "pr-digest", "--nope"},
+		{"routine", "rnu", "pr-digest"},
+		{"sessions", "foo"},
 	} {
 		if _, stderr, code := executeEnv(t, a, f.env, args...); code != exitUsage {
 			t.Errorf("%q: exit code = %d, stderr = %q; want 2", args, code, stderr)

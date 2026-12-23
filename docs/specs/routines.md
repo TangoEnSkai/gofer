@@ -142,13 +142,18 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
 - Plist:
   - `ProgramArguments`: absolute path of the running gofer binary as invoked,
     symlinks kept (Homebrew's `/opt/homebrew/bin/gofer` survives `brew
-    upgrade`; the Cellar path it points to does not) + `routine run <name>`.
+    upgrade`; the Cellar path it points to does not) + `routine run <name>
+    --scheduled`.
     The symlink-resolved path is only used to refuse a binary in a temp/build
     cache dir (`go run`), with a hint to `go install`.
   - `StartCalendarInterval`: cron subset → array of dicts. Supported: numbers,
     `*`, lists `a,b`, ranges `a-b`; `*/n` steps expanded. Other syntax is a
     validation error. If the Mac is asleep at the scheduled time, launchd runs
     the job once on wake (coalesced) — acceptable for digests.
+  - `--scheduled` makes the run wait up to 10 minutes for GitHub to be
+    reachable, because the network may not be up yet after a wake, and marks
+    the run record. On SIGTERM (logout, `routine add`) the run is recorded as
+    failed, without a notification.
   - `EnvironmentVariables.PATH`: `/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin`.
   - `StandardOutPath` / `StandardErrorPath`: `~/.local/state/gofer/logs/<name>.log`.
   - No secrets: the key comes from Keychain (ADR-0004).
@@ -161,13 +166,18 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
 - Directory: `~/.local/state/gofer/runs/<name>/`
   - `<run-id>.md` — rendered digest
   - `<run-id>.json` — run record: status, duration, model, token usage,
-    item counts per category, per-item errors, gofer version, and `fallback`,
+    item counts per category, per-item errors, gofer version, `trigger`
+    (`schedule` or `manual`), and `fallback`,
     the reason a digest is signals-only (such a run is `partial`, exit code 0)
   - The run ID is the UTC start time as `20260926T090000Z` (no colons, so it
     is a safe file name), with a `-N` suffix if that second is taken.
   - `latest.md` — copy of the newest digest
 - Keep the newest 60 runs per routine.
 - `gofer routine logs <name> [-n 5]`, `gofer routine show <name>` (prints `latest.md`).
+- `gofer routine stats <name> [--days 7]` lists every scheduled time with the
+  run that served it: delivered (`ok`, `partial`), `failed`, or `no run`.
+- A run typed by a person for a name without a spec exits with code 2 and
+  leaves no record. A scheduled one is recorded and notified.
 - Notification via `osascript -e 'display notification ...'` (no extra
   dependency). Title `gofer · <name>`, subtitle = headline, body = counts
   (`3 need action · 1 stale risk`). `notify` policy: `on-action` fires only
