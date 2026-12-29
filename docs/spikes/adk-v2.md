@@ -114,6 +114,17 @@ in `internal/agent`.
   `adk_request_confirmation` call with `LongRunningToolIDs` set. On rejection
   the model sees `error tool "<name>" call is rejected`.
 
+### Upgrades
+
+- **v2.4.0 → v2.11.0 (2026-12-29, #54), genai v1.70.0 → v1.82.0.** The contract
+  tests pass unchanged. `model.LLM` has a new method, `Capabilities`;
+  `ratelimit.Model` passes on what the wrapped model reports. For a model that
+  does not accept an output schema together with tools, ADK now asks for the
+  structured answer through a function tool. Routine judges have no tools, so
+  their schema is still sent natively. The other breaking changes concern live
+  audio, callbacks that replace a model response, and Vertex AI model names,
+  none of which gofer uses.
+
 ## Follow-ups
 
 - #28 — run Q5 once `GEMINI_API_KEY` is available.

@@ -34,6 +34,10 @@ func New(replies ...Reply) *Scripted {
 // Name implements model.LLM.
 func (s *Scripted) Name() string { return "scripted" }
 
+// Capabilities implements model.LLM. Scripted claims none, as an unknown model
+// would.
+func (s *Scripted) Capabilities() model.Capabilities { return model.Capabilities{} }
+
 // GenerateContent implements model.LLM. It fails the call when the script is
 // exhausted so that unexpected extra model calls surface as test failures.
 func (s *Scripted) GenerateContent(_ context.Context, req *model.LLMRequest, _ bool) iter.Seq2[*model.LLMResponse, error] {

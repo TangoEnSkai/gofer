@@ -240,6 +240,9 @@ type streamLLM struct {
 }
 
 func (s *streamLLM) Name() string { return "stream" }
+func (*streamLLM) Capabilities() model.Capabilities {
+	return model.Capabilities{AcceptsOutputSchemaAndTools: true}
+}
 
 func (s *streamLLM) GenerateContent(_ context.Context, req *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
 	s.req, s.stream, s.yielded = req, stream, 0
@@ -263,4 +266,12 @@ func collect(seq iter.Seq2[*model.LLMResponse, error]) ([]*model.LLMResponse, er
 		resps = append(resps, resp)
 	}
 	return resps, nil
+}
+
+// ADK sends an output schema with tools only to a model that accepts both, so
+// the wrapper must not hide it.
+func TestCapabilities(t *testing.T) {
+	if inner := (&streamLLM{}); Wrap(inner, nil).Capabilities() != inner.Capabilities() {
+		t.Error("Wrap changed the model's capabilities")
+	}
 }
