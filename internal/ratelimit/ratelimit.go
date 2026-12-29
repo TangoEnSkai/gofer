@@ -60,6 +60,9 @@ func Wrap(llm model.LLM, l *rate.Limiter) *Model {
 // Name implements model.LLM by delegating to the wrapped model.
 func (m *Model) Name() string { return m.llm.Name() }
 
+// Capabilities implements model.LLM by delegating to the wrapped model.
+func (m *Model) Capabilities() model.Capabilities { return m.llm.Capabilities() }
+
 // GenerateContent implements model.LLM. When iterated, it waits for a token
 // and then yields the wrapped model's responses unchanged, streaming partials
 // included. If ctx ends first, it yields the context error and the wrapped

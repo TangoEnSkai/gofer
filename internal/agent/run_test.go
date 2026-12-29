@@ -260,7 +260,8 @@ type streamModel struct {
 	streamed atomic.Bool
 }
 
-func (m *streamModel) Name() string { return "stream" }
+func (m *streamModel) Name() string                   { return "stream" }
+func (*streamModel) Capabilities() model.Capabilities { return model.Capabilities{} }
 
 func (m *streamModel) GenerateContent(_ context.Context, _ *model.LLMRequest, stream bool) iter.Seq2[*model.LLMResponse, error] {
 	return func(yield func(*model.LLMResponse, error) bool) {
