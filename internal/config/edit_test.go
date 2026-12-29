@@ -18,14 +18,25 @@ func TestAddExcludedOwners(t *testing.T) {
 		"no key": {rest, "exclude_owners = [\"New-Corp\", \"other\"]\n\n" + rest, []string{"New-Corp", "other"}},
 		"one line": {
 			"exclude_owners = [\"a\"] # work\n" + rest,
-			"exclude_owners = [\"a\", \"New-Corp\", \"other\"] # work\n" + rest,
-			[]string{"a", "New-Corp", "other"},
+			"exclude_owners = [\"New-Corp\", \"other\", \"a\"] # work\n" + rest,
+			[]string{"New-Corp", "other", "a"},
 		},
 		"several lines": {
 			"model = \"m\"\nexclude_owners = [\n  \"a\",\n  \"b\",\n]\n",
-			"model = \"m\"\nexclude_owners = [\"a\", \"b\", \"New-Corp\", \"other\"]\n",
-			[]string{"a", "b", "New-Corp", "other"},
+			"model = \"m\"\nexclude_owners = [\n  \"New-Corp\",\n  \"other\",\n  \"a\",\n  \"b\",\n]\n",
+			[]string{"New-Corp", "other", "a", "b"},
 		},
+		"comments in the list": {
+			"exclude_owners = [\n  \"a\", # my employer [contract]\n  # \"b\" ended in May\n]\n",
+			"exclude_owners = [\n  \"New-Corp\",\n  \"other\",\n  \"a\", # my employer [contract]\n  # \"b\" ended in May\n]\n",
+			[]string{"New-Corp", "other", "a"},
+		},
+		"comment after the bracket": {
+			"exclude_owners = [ # never\n  \"a\"]\n",
+			"exclude_owners = [\"New-Corp\", \"other\",  # never\n  \"a\"]\n",
+			[]string{"New-Corp", "other", "a"},
+		},
+		"empty list":    {"exclude_owners = []\n", "exclude_owners = [\"New-Corp\", \"other\"]\n", []string{"New-Corp", "other"}},
 		"already there": {"exclude_owners = [\"new-corp\", \"OTHER\"]\n", "", []string{"new-corp", "OTHER"}},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -84,10 +95,9 @@ func TestAddExcludedOwnersFollowsSymlink(t *testing.T) {
 // A file that gofer cannot change with certainty is left alone.
 func TestAddExcludedOwnersRefuses(t *testing.T) {
 	for name, tc := range map[string]struct{ file, owner, want string }{
-		"bracket in a comment": {"exclude_owners = [\n  \"a\", # was [x]\n  \"b\",\n]\n", "c", `exclude_owners = ["a", "b", "c"]`},
-		"text of another key":  {"model = \"\"\"\nexclude_owners = [\"a\"]\"\"\"\n", "c", `exclude_owners = ["c"]`},
-		"invalid file":         {"modle = \"m\"\n", "c", "unknown key"},
-		"invalid owner":        {"model = \"m\"\n", "a/b", `"a/b"`},
+		"text of another key": {"model = \"\"\"\nexclude_owners = [\"a\"]\"\"\"\n", "c", `exclude_owners = ["c"]`},
+		"invalid file":        {"modle = \"m\"\n", "c", "unknown key"},
+		"invalid owner":       {"model = \"m\"\n", "a/b", `"a/b"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			path := writeConfig(t, tc.file)

@@ -22,8 +22,9 @@ const newFileFormat = `# gofer configuration. All settings are listed in the REA
 %s
 `
 
-// excludeOwnersRE matches the exclude_owners array of a config file.
-var excludeOwnersRE = regexp.MustCompile(`(?m)^[ \t]*exclude_owners[ \t]*=[ \t]*\[[^\]]*\]`)
+// excludeOwnersRE matches the start of the exclude_owners array of a config
+// file, up to and including its opening bracket.
+var excludeOwnersRE = regexp.MustCompile(`(?m)^[ \t]*exclude_owners[ \t]*=[ \t]*\[`)
 
 // AddExcludedOwners adds owners to exclude_owners in the config file at path,
 // creating the file if it does not exist. Everything else in an existing file
@@ -34,24 +35,23 @@ func AddExcludedOwners(path string, owners ...string) error {
 	if err != nil {
 		return err
 	}
-	want := cfg
-	want.ExcludeOwners = slices.Clone(cfg.ExcludeOwners)
+	var added, quoted []string
 	for _, o := range owners {
 		if !ValidOwner(o) {
 			return fmt.Errorf("config: %q is not a GitHub organisation or user name", o)
 		}
-		if !slices.ContainsFunc(want.ExcludeOwners, func(have string) bool { return strings.EqualFold(have, o) }) {
-			want.ExcludeOwners = append(want.ExcludeOwners, o)
+		if !slices.ContainsFunc(slices.Concat(cfg.ExcludeOwners, added), func(have string) bool { return strings.EqualFold(have, o) }) {
+			added = append(added, o)
+			quoted = append(quoted, `"`+o+`"`) // an owner name needs no escapes
 		}
 	}
-	if len(want.ExcludeOwners) == len(cfg.ExcludeOwners) {
+	if len(added) == 0 {
 		return nil
 	}
-
-	quoted := make([]string, len(want.ExcludeOwners))
-	for i, o := range want.ExcludeOwners {
-		quoted[i] = `"` + o + `"` // an owner name needs no escapes
-	}
+	// The new ones come first: then an existing list needs no other change,
+	// whatever comments and line breaks it has.
+	want := cfg
+	want.ExcludeOwners = slices.Concat(added, cfg.ExcludeOwners)
 	line := "exclude_owners = [" + strings.Join(quoted, ", ") + "]"
 
 	perm := fs.FileMode(0o600)
@@ -73,13 +73,26 @@ func AddExcludedOwners(path string, owners ...string) error {
 			perm = fi.Mode().Perm()
 		}
 		if loc := excludeOwnersRE.FindIndex(data); loc != nil {
-			data = slices.Concat(data[:loc[0]], []byte(line), data[loc[1]:])
+			data = slices.Concat(data[:loc[1]], []byte(listItems(quoted, data[loc[1]:])), data[loc[1]:])
 		} else {
 			// Before the first table, so that the key belongs to none.
 			data = append([]byte(line+"\n\n"), data...)
 		}
 	}
 	return replaceFile(path, data, perm, want)
+}
+
+// listItems formats quoted for the start of an array that goes on with rest:
+// on lines of their own if rest starts with a line break.
+func listItems(quoted []string, rest []byte) string {
+	next := strings.TrimLeft(string(rest), " \t")
+	switch {
+	case strings.HasPrefix(next, "]"):
+		return strings.Join(quoted, ", ")
+	case strings.HasPrefix(next, "\n"), strings.HasPrefix(next, "\r\n"):
+		return "\n  " + strings.Join(quoted, ",\n  ") + ","
+	}
+	return strings.Join(quoted, ", ") + ", "
 }
 
 // replaceFile writes data to a file next to path, and moves it to path if it
