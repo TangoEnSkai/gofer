@@ -142,7 +142,8 @@ func (g *MyOpenPRs) Build(with map[string]any, deps routine.Deps) (routine.Pipel
 	if g.client == nil {
 		return routine.Pipeline{}, errors.New("github: nil gh client")
 	}
-	r := &run{client: g.client, backoff: g.backoff, params: p, now: deps.Now, previous: deps.Previous}
+	r := &run{client: g.client, backoff: g.backoff, params: p, now: deps.Now,
+		previous: deps.Previous, mutes: deps.Mutes, progress: deps.Progress}
 
 	list := workflow.NewFunctionNode("list_prs", r.list, workflow.NodeConfig{})
 	follow := workflow.NewFunctionNode("follow_up", r.follow, workflow.NodeConfig{})
@@ -175,12 +176,17 @@ type run struct {
 	now     func() time.Time
 	// previous is the last delivered run; nil when there is none.
 	previous *runs.Record
+	mutes    []runs.Mute
+	progress func(done, total int) // nil if nobody watches
 
 	mu        sync.Mutex
+	listed    int      // PRs the search found
+	checked   int      // PRs whose details have been fetched, or could not be
 	viewer    string   // login of the gh user; "" if it could not be read
 	truncated bool     // the search returned limit PRs, so older ones were cut
 	date      string   // the run's date, for the digest title
 	gathered  []prInfo // in list order; set by the signals node
+	muted     []prInfo // left out of gathered
 	// public has the URLs of the pull requests known to be in public
 	// repositories. publicErr says why it could not be read.
 	public    map[string]bool
@@ -244,6 +250,7 @@ func (r *run) list(ctx agent.Context, _ any) ([]gh.PR, error) {
 	// viewer (the search is --author=@me), and signals falls back to it.
 	r.mu.Lock()
 	r.viewer = login
+	r.listed = len(prs)
 	r.truncated = len(prs) >= r.params.limit
 	r.public, r.publicErr = public, publicErr
 	r.mu.Unlock()
@@ -271,6 +278,7 @@ func viewerLogin(ctx context.Context, c *gh.Client) (string, error) {
 // detail fetches one PR's view and checks. Only an unusable gh is a Go
 // error; any other failure is recorded in the item (ADR-0005).
 func (r *run) detail(ctx agent.Context, pr gh.PR) (fetched, error) {
+	defer r.advance()
 	f := fetched{PR: pr}
 	var errs []string
 	view, err := retry(ctx, r.backoff, func() (*gh.PRDetail, error) {
@@ -299,6 +307,16 @@ func (r *run) detail(ctx agent.Context, pr gh.PR) (fetched, error) {
 	return f, nil
 }
 
+// advance reports that one more PR has been checked.
+func (r *run) advance() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.checked++
+	if r.progress != nil {
+		r.progress(r.checked, r.listed)
+	}
+}
+
 // retry calls f up to attempts times, waiting backoff, then twice that,
 // between tries. Failures that retrying cannot fix (gh unusable, an invalid
 // argument, ctx done) are returned at once.
@@ -324,6 +342,7 @@ func (r *run) signals(_ agent.Context, in []fetched) ([]prInfo, error) {
 	r.mu.Unlock()
 	out := make([]prInfo, 0, len(in))
 	var done []entry
+	var hidden []prInfo
 	for _, f := range in {
 		info := newPRInfo(f, viewer, now, r.params.staleAfterDays)
 		// GitHub's search index lags: it can list a pull request that has
@@ -334,11 +353,15 @@ func (r *run) signals(_ agent.Context, in []fetched) ([]prInfo, error) {
 				continue
 			}
 		}
+		if r.isMuted(f, info, viewer, now) {
+			hidden = append(hidden, info)
+			continue
+		}
 		out = append(out, info)
 	}
 	r.mu.Lock()
 	r.done = append(r.done, done...)
-	r.gathered = out
+	r.gathered, r.muted = out, hidden
 	r.date = now.Format("Mon 2006-01-02")
 	r.mu.Unlock()
 	return out, nil

@@ -29,12 +29,13 @@ const (
 
 // gh --json field lists, checked against gh 2.93.
 const (
-	searchPRFields  = "number,title,url,repository,isDraft,updatedAt"
-	prListFields    = "number,title,url,state,isDraft,author,reviewDecision,updatedAt"
-	prViewFields    = prListFields + ",mergeable,mergeStateStatus,labels,body,latestReviews,comments"
-	checkFields     = "name,state,bucket,workflow,link"
-	issueListFields = "number,title,url,state,author,labels,updatedAt"
-	issueViewFields = issueListFields + ",stateReason,milestone,body,comments"
+	searchPRFields   = "number,title,url,repository,isDraft,updatedAt"
+	searchMyPRFields = searchPRFields + ",state,author,createdAt,closedAt"
+	prListFields     = "number,title,url,state,isDraft,author,reviewDecision,updatedAt"
+	prViewFields     = prListFields + ",mergeable,mergeStateStatus,labels,body,latestReviews,comments"
+	checkFields      = "name,state,bucket,workflow,link"
+	issueListFields  = "number,title,url,state,author,labels,updatedAt"
+	issueViewFields  = issueListFields + ",stateReason,milestone,body,comments"
 )
 
 // PR is a pull request as returned by a list or search query.
@@ -146,6 +147,58 @@ func (c *Client) searchMyOpenPRs(ctx context.Context, limit int, filters ...stri
 	prs := make([]PR, len(raw))
 	for i, p := range raw {
 		prs[i] = p.summary(p.Repository.NameWithOwner)
+	}
+	return prs, nil
+}
+
+// MyPRQuery selects pull requests that the authenticated user wrote. Times are
+// lower bounds; the zero value of a field does not filter.
+type MyPRQuery struct {
+	CreatedSince time.Time
+	ClosedSince  time.Time // merged, or closed without merging
+	MergedSince  time.Time
+	Repo         string // owner/name
+	PublicOnly   bool   // leave out private repositories
+}
+
+// MyPR is a pull request found by SearchMyPRs.
+type MyPR struct {
+	PR                  // State is OPEN, CLOSED or MERGED
+	CreatedAt time.Time `json:"createdAt"`
+	ClosedAt  time.Time `json:"closedAt,omitzero"` // when it was merged or closed
+}
+
+// SearchMyPRs lists the authenticated user's pull requests across GitHub that
+// match q, at most MaxSearchLimit, most recently updated first. Excluded
+// owners' pull requests are left out by the query itself.
+func (c *Client) SearchMyPRs(ctx context.Context, q MyPRQuery) ([]MyPR, error) {
+	args := []string{"search", "prs", "--author=@me", "--sort=updated", "--order=desc",
+		"--limit=" + strconv.Itoa(MaxSearchLimit), "--json=" + searchMyPRFields}
+	since := func(flag string, t time.Time) {
+		if !t.IsZero() {
+			args = append(args, "--"+flag+"=>="+t.UTC().Format(time.RFC3339))
+		}
+	}
+	since("created", q.CreatedSince)
+	since("closed", q.ClosedSince)
+	since("merged-at", q.MergedSince)
+	if q.Repo != "" {
+		if err := c.checkRepo(q.Repo); err != nil {
+			return nil, err
+		}
+		args = append(args, "--repo="+q.Repo)
+	}
+	if q.PublicOnly {
+		args = append(args, "--visibility=public")
+	}
+	var raw []ghPR
+	if err := c.json(ctx, &raw, append(args, c.searchExclusions()...)...); err != nil {
+		return nil, err
+	}
+	prs := make([]MyPR, len(raw))
+	for i, p := range raw {
+		prs[i] = MyPR{PR: p.summary(p.Repository.NameWithOwner), CreatedAt: p.CreatedAt, ClosedAt: p.ClosedAt}
+		prs[i].State = strings.ToUpper(p.State) // the search writes it in lower case
 	}
 	return prs, nil
 }
@@ -374,6 +427,8 @@ type ghPR struct {
 	Author         ghActor   `json:"author"`
 	ReviewDecision string    `json:"reviewDecision"`
 	UpdatedAt      time.Time `json:"updatedAt"`
+	CreatedAt      time.Time `json:"createdAt"`
+	ClosedAt       time.Time `json:"closedAt"`
 	Repository     struct {
 		NameWithOwner string `json:"nameWithOwner"`
 	} `json:"repository"`

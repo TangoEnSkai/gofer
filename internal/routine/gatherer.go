@@ -64,6 +64,11 @@ type Deps struct {
 	// Previous is the last run of the routine that delivered a digest, for
 	// gatherers that report what has changed; nil when there is none.
 	Previous *runs.Record
+	// Mutes are the pull requests that the user does not want to see for now.
+	Mutes []runs.Mute
+	// Progress, if set, is told how many items have been gathered. It is
+	// called by one goroutine at a time and must return quickly.
+	Progress func(done, total int)
 }
 
 // Now returns the current time from d.Clock or time.Now.

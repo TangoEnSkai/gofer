@@ -37,3 +37,4 @@ irreversible, or conflict with a constraint go to the owner first.
 | [0008](0008-signals-only-digest.md) | A digest falls back to signals when the model is unavailable | Accepted |
 | [0009](0009-excluded-owners.md) | Excluded owners are left out of the query, not filtered afterwards | Accepted |
 | [0010](0010-private-repositories-stay-local.md) | The judge is not told about private repositories | Accepted |
+| [0011](0011-mutes-are-local-state.md) | Muted pull requests are local state that events can end | Accepted |

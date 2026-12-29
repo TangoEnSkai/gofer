@@ -1,0 +1,17 @@
+# S4: what became of my pull requests this week (docs/toil-tasks.md). Install
+# with: gofer routine add weekly-review --from-bundled
+name: weekly-review
+description: Friday review of the pull requests I had merged, opened and closed
+gatherer: github.my_week
+with:
+  days: 7
+  # The summary leaves out pull requests in private repositories. With true,
+  # their titles are sent to the model like those of public ones. The Gemini
+  # free tier may use prompts to improve products.
+  send_private: false
+  # Numbers of merged pull requests to reach. Without repo, all repositories
+  # count.
+  # merged_targets:
+  #   - {merged: 10, since: 2026-12-22, repo: owner/name}
+schedule: "0 17 * * 5"
+notify: always

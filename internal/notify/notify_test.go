@@ -153,6 +153,8 @@ func TestSummary(t *testing.T) {
 		want   string
 	}{
 		{map[string]int{"stale_risk": 1, "needs_action": 3}, "3 need action · 1 stale risk"},
+		{map[string]int{"stale_risk": 1, "needs_reply": 8, "needs_action": 1}, "1 needs action · 8 may need a reply · 1 stale risk"},
+		{map[string]int{"opened": 6, "closed": 1, "merged": 4}, "1 closed · 4 merged · 6 opened"},
 		{
 			map[string]int{"fyi": 4, "ready_to_merge": 1, "waiting_on_maintainer": 2, "stale_risk": 2, "needs_action": 1},
 			"1 needs action · 2 stale risks · 2 waiting on maintainer · 1 ready to merge · 4 FYI",
