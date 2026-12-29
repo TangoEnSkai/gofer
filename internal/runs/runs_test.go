@@ -405,3 +405,29 @@ func TestCompareIDs(t *testing.T) {
 		t.Errorf("sorted = %v, want %v", ids, want)
 	}
 }
+
+// Failed runs and runs that did not record their items are no basis for a
+// comparison.
+func TestLastDelivered(t *testing.T) {
+	s := Store{Dir: t.TempDir()}
+	if rec, err := s.LastDelivered("a"); rec != nil || err != nil {
+		t.Errorf("no runs: %v, %v", rec, err)
+	}
+	start := time.Date(2026, 9, 26, 9, 0, 0, 0, time.UTC)
+	save := func(day int, status string, items []Item) {
+		t.Helper()
+		rec := record("a", start.AddDate(0, 0, day))
+		rec.Status, rec.Items = status, items
+		if _, err := s.Save(rec, "d"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(0, StatusOK, []Item{{URL: "old", Category: "fyi"}})
+	save(1, StatusPartial, []Item{}) // an empty digest counts
+	save(2, StatusOK, nil)           // an older version
+	save(3, StatusFailed, nil)
+	rec, err := s.LastDelivered("a")
+	if err != nil || rec == nil || !rec.StartedAt.Equal(start.AddDate(0, 0, 1)) || rec.Items == nil {
+		t.Errorf("LastDelivered = %+v, %v; want the run of day 1", rec, err)
+	}
+}

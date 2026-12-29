@@ -44,6 +44,7 @@ with:                           # gatherer parameters, validated by the gatherer
   limit: 300                    # max 1000; newest first, so a low limit drops the stalest PRs
   stale_after_days: 14
   send_private: false   # true lets the judge see private repositories (ADR-0010)
+  watch_issues: [owner/repo#123]  # optional; reported by rules, never sent to the judge
 schedule: "0 9 * * 1-5"         # 5-field cron subset, local time
 model: gemini-flash-latest      # optional override
 prompt: |                       # optional extra guidance appended to the judge instruction
@@ -89,6 +90,11 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
    ([ADR-0009](../decisions/0009-excluded-owners.md)); the digest says so
    without naming them. `add`, `run`, and `run --dry-run` all load the config
    first, so an invalid one stops them before GitHub is queried.
+   - **follow_up** — looks up the PRs that the previous delivered run listed and
+     the search does not, and reports them once as merged or closed. Also reads
+     the `watch_issues` and counts comments by others since the previous run.
+     The search index can lag, so a listed PR whose details say it is merged or
+     closed is reported the same way. None of this goes to the judge.
 2. **detail** — `ParallelWorker`, `maxConcurrency` 4: per PR,
    `PRView` + `PRChecks`. Transient failures retried inside the function
    (3 attempts, backoff); final failure → `{ok:false, error}`.
@@ -122,8 +128,11 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
    `fyi` with "not classified").
 6. **fallback** — fixed rules put each PR in the first category of the judge's
    instruction that the signals decide. They cannot tell whether a comment asks
-   a question, so a waiting PR names who spoke last. The digest starts with a
-   note that no model was used and why.
+   a question, so the reason names who spoke last. An approved PR that GitHub
+   blocks (`mergeStateStatus`) is waiting on a maintainer, not ready. The digest
+   starts with a note that no model was used and why.
+7. **changes** — an open PR that the previous run did not list, or listed in
+   another category, is marked `new` or `was: <category>`.
 
 ## 4. Rate limiting (#22)
 
@@ -168,7 +177,7 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
   - `<run-id>.md` — rendered digest
   - `<run-id>.json` — run record: status, duration, model, token usage,
     item counts per category, per-item errors, gofer version, `trigger`
-    (`schedule` or `manual`), and `fallback`,
+    (`schedule` or `manual`), the listed `items`, and `fallback`,
     the reason a digest is signals-only (such a run is `partial`, exit code 0)
   - The run ID is the UTC start time as `20260926T090000Z` (no colons, so it
     is a safe file name), with a `-N` suffix if that second is taken.
@@ -181,8 +190,10 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
   leaves no record. A scheduled one is recorded and notified.
 - Notification via `osascript -e 'display notification ...'` (no extra
   dependency). Title `gofer · <name>`, subtitle = headline, body = counts
-  (`3 need action · 1 stale risk`). `notify` policy: `on-action` fires only
-  when any item is `needs_action` or `stale_risk`. A signals-only digest adds
+  (`3 need action · 1 stale risk`). `notify` policy: `on-action` fires when a
+  PR needs action, when one is newly at risk of going stale, when one was
+  merged or closed in somebody else's repository, or when a watched issue has
+  news. The same stale PR does not notify every day. A signals-only digest adds
   `signals only, no model` to the body.
 
 ## 7. S1 acceptance (#25)

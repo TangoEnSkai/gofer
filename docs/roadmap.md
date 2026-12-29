@@ -33,16 +33,35 @@ go out of date.
 | G4 | Paid agents hand work to it | S3: chores a paid agent ran through `gofer mcp serve` in one normal week | ≥ 5 | 2027-03-31 | epic #6 |
 | G5 | Someone else can use it | Time from `brew install` to a first digest on a clean Mac account | ≤ 5 minutes, plus a README demo | 2027-04-30 | epics #7, #8 |
 
+G1 and G2 are read from `gofer routine stats pr-digest --days 14`.
+
 The dates leave room for the observation periods and for owner actions, which
 take longer than the code.
 
 **Guardrails** hold at every milestone; breaking one blocks the release:
 
 - No request is made for an excluded owner's repositories ([ADR-0009](decisions/0009-excluded-owners.md)).
+- The model is told nothing about private repositories unless the routine opts
+  in ([ADR-0010](decisions/0010-private-repositories-stay-local.md)).
+- Only an answer typed after the question approves a tool call.
+- CI finds no known vulnerability that gofer's code can reach.
 - Unattended runs write nothing before M3, and nothing outside their worktree after it.
 - The model costs $0, with at most one call per routine run.
 - No single dependency stops a routine ([ADR-0008](decisions/0008-signals-only-digest.md)).
 - ADK is brought up to date at the start of each milestone, in its own PR.
+
+**Quality goals** come from a review of the whole project on 2026-12-23. They
+keep the goals above honest: a digest that is late, wrong or unsafe does not
+replace anything.
+
+| # | View | Goal | Issue |
+|---|---|---|---|
+| Q1 | Security | What the README promises to keep from the model stays away from it, and an approval shows what will run | #61, #69 |
+| Q2 | Supply chain | No known reachable vulnerability; CI says so without waiting for a Mac | #62 |
+| Q3 | Reliability | Every scheduled run is delivered or explained | #63, #68 |
+| Q4 | Privacy | Adding an API key does not send private repositories to the free tier | #64 |
+| Q5 | Product | The digest reports what changed, and notifies only about news and work | #53 |
+| Q6 | First use | From install to a first digest with the README alone | #65 |
 
 **Checkpoints** say in advance what changes if a goal is missed:
 
@@ -67,7 +86,7 @@ M0 #17 spike ─┬─> M1 #9 agent loop ─┬─> #10 file/search ─┐
 |---|---|
 | ADK v2 API churn (on 2026-12-22 the pinned v2.4.0 was seven minor versions behind) | Pin the version; contract tests; upgrades in dedicated PRs, one at the start of each milestone |
 | Waiting on one owner action (the API key stalled M1 and M2 for 86 days) | Signals-only digests ([ADR-0008](decisions/0008-signals-only-digest.md)); dated checkpoints |
-| Reading or sending data that must stay out of reach | Excluded owners ([ADR-0009](decisions/0009-excluded-owners.md)); directory deny list |
+| Reading or sending data that must stay out of reach | Excluded owners ([ADR-0009](decisions/0009-excluded-owners.md)); private repositories withheld ([ADR-0010](decisions/0010-private-repositories-stay-local.md)); directory deny list |
 | Free-tier rate limits | Gather-then-judge ([ADR-0002](decisions/0002-gather-then-judge.md)); limiter + backoff (#22); Flash-Lite for sub-tasks |
 | Free-tier data use | Directory deny list; no employer code |
 | launchd environment (no PATH, no env secrets) | Explicit PATH in plist; Keychain credentials ([ADR-0004](decisions/0004-cli-and-credentials.md)); `gofer doctor` |

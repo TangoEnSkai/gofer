@@ -121,34 +121,28 @@ func TestParsePolicy(t *testing.T) {
 }
 
 func TestShouldNotify(t *testing.T) {
-	none := map[string]int{"fyi": 2, "ready_to_merge": 1}
-	action := map[string]int{"needs_action": 1}
-	stale := map[string]int{"stale_risk": 2, "needs_action": 0}
-	tests := []struct {
-		p      Policy
-		status string
-		counts map[string]int
-		want   bool
+	for _, tt := range []struct {
+		p         Policy
+		status    string
+		attention bool
+		want      bool
 	}{
-		{Always, "ok", nil, true},
-		{Always, "failed", none, true},
-		{Never, "failed", action, false},
-		{Never, "ok", action, false},
-		{OnFailure, "failed", nil, true},
-		{OnFailure, "partial", action, false},
-		{OnFailure, "ok", action, false},
-		{OnAction, "ok", action, true},
-		{OnAction, "ok", stale, true},
-		{OnAction, "partial", action, true},
-		{OnAction, "failed", nil, true},
-		{OnAction, "ok", none, false},
-		{OnAction, "partial", none, false},
-		{OnAction, "ok", nil, false},
-		{Policy(""), "failed", action, false},
-	}
-	for _, tt := range tests {
-		if got := ShouldNotify(tt.p, tt.status, tt.counts); got != tt.want {
-			t.Errorf("ShouldNotify(%q, %q, %v) = %v, want %v", tt.p, tt.status, tt.counts, got, tt.want)
+		{Always, "ok", false, true},
+		{Always, "failed", false, true},
+		{Never, "failed", true, false},
+		{Never, "ok", true, false},
+		{OnFailure, "failed", false, true},
+		{OnFailure, "partial", true, false},
+		{OnFailure, "ok", true, false},
+		{OnAction, "ok", true, true},
+		{OnAction, "partial", true, true},
+		{OnAction, "failed", false, true},
+		{OnAction, "ok", false, false},
+		{OnAction, "partial", false, false},
+		{Policy(""), "failed", true, false},
+	} {
+		if got := ShouldNotify(tt.p, tt.status, tt.attention); got != tt.want {
+			t.Errorf("ShouldNotify(%q, %q, %v) = %v, want %v", tt.p, tt.status, tt.attention, got, tt.want)
 		}
 	}
 }

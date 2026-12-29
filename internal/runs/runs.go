@@ -66,13 +66,29 @@ type Record struct {
 	ModelCalls int       `json:"model_calls"`
 	// Fallback says why the digest was made without the model (ADR-0008).
 	// Such a run is partial.
-	Fallback   string         `json:"fallback,omitempty"`
-	Tokens     Tokens         `json:"tokens"`
-	Counts     map[string]int `json:"counts,omitempty"`
-	Headline   string         `json:"headline,omitempty"`
-	ItemErrors []ItemError    `json:"item_errors,omitempty"`
-	Error      string         `json:"error,omitempty"`
-	Version    string         `json:"gofer_version,omitempty"`
+	Fallback string         `json:"fallback,omitempty"`
+	Tokens   Tokens         `json:"tokens"`
+	Counts   map[string]int `json:"counts,omitempty"`
+	Headline string         `json:"headline,omitempty"`
+	// Items is what the digest listed. It is null for a failed run and for
+	// runs of versions that did not record it.
+	Items      []Item      `json:"items"`
+	ItemErrors []ItemError `json:"item_errors,omitempty"`
+	Error      string      `json:"error,omitempty"`
+	Version    string      `json:"gofer_version,omitempty"`
+}
+
+// Item is one thing that a digest listed, such as a pull request. The next run
+// compares itself with the items of the last one.
+type Item struct {
+	URL        string `json:"url"`
+	Repo       string `json:"repo,omitempty"`
+	Number     int    `json:"number,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Category   string `json:"category"`
+	State      string `json:"state,omitempty"` // of a watched issue: open or closed
+	Reason     string `json:"reason,omitempty"`
+	NextAction string `json:"next_action,omitempty"`
 }
 
 // Tokens is the model token usage of a run.
@@ -243,6 +259,21 @@ func (s Store) Latest(name string) (Record, string, error) {
 		return Record{}, "", fmt.Errorf("runs: %w", err)
 	}
 	return recs[0], string(digest), nil
+}
+
+// LastDelivered returns the newest run that delivered a digest and recorded
+// its items, or nil when there is none.
+func (s Store) LastDelivered(name string) (*Record, error) {
+	recs, err := s.List(name, 0)
+	if err != nil {
+		return nil, err
+	}
+	for _, rec := range recs {
+		if rec.Status != StatusFailed && rec.Items != nil {
+			return &rec, nil
+		}
+	}
+	return nil, nil
 }
 
 // Prune removes all but the newest keep runs of the routine, deleting each

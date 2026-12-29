@@ -44,7 +44,8 @@ type fakeGH struct {
 	mu       sync.Mutex
 	calls    map[string]int
 	failures map[string][]error
-	private  []string // items such as "octo-org/widgets#42"
+	private  []string          // items such as "octo-org/widgets#42"
+	issues   map[string]string // item to JSON
 }
 
 func newFakeGH(t *testing.T) *fakeGH {
@@ -83,10 +84,13 @@ func (f *fakeGH) run(_ context.Context, args ...string) ([]byte, error) {
 	if key == "search" && slices.Contains(args, "--visibility=public") {
 		key = "search public"
 	}
-	if args[0] == "pr" {
+	if args[0] == "pr" || args[0] == "issue" {
 		repo := strings.TrimPrefix(args[2], "--repo=")
 		item = repo + "#" + args[len(args)-1]
 		key = args[1] + " " + item
+		if args[0] == "issue" {
+			key = "issue " + item
+		}
 	}
 	f.mu.Lock()
 	f.calls[key]++
@@ -114,6 +118,12 @@ func (f *fakeGH) run(_ context.Context, args ...string) ([]byte, error) {
 			f.t.Errorf("unexpected gh api call %q", args)
 		}
 		return json.Marshal(map[string]string{"login": f.fx.Viewer})
+	}
+	if args[0] == "issue" {
+		if v, ok := f.issues[item]; ok {
+			return []byte(v), nil
+		}
+		return nil, errBadGateway
 	}
 	switch args[1] {
 	case "view":
