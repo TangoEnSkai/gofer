@@ -3,7 +3,8 @@
 Status: **Draft** · Owner: @TangoEnSkai
 
 Related: [roadmap](roadmap.md) · [toil tasks](toil-tasks.md) · [decisions](decisions/README.md) ·
-specs: [CLI modes & sessions](specs/cli-modes.md), [routines](specs/routines.md)
+specs: [CLI modes & sessions](specs/cli-modes.md), [routines](specs/routines.md),
+[JSON output](specs/json-output.md)
 
 ## 1. Positioning
 
@@ -87,7 +88,9 @@ internal/app/         composition root: mode → tools, model, agent, sessions
 internal/ratelimit/   shared requests-per-minute limiter for models
 internal/routine/     routine specs, gatherer registry, gather-then-judge runner
 internal/launchd/     cron subset → launchd plists, launchctl bootstrap/bootout
-internal/runs/        run history store
+internal/runs/        run history store, mutes
+internal/result/      versioned JSON for other programs (--output json)
+internal/termmd/      digests on a terminal: colours, links, wrapping
 internal/notify/      macOS notifications and notify policy
 internal/ui/          line REPL now, Bubble Tea TUI later
 internal/adkcontract/ tests pinning the ADK behaviour gofer relies on
