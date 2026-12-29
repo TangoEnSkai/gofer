@@ -145,6 +145,7 @@ func ShouldNotify(p Policy, status string, attention bool) bool {
 // singular and plural labels.
 var categories = []struct{ key, one, many string }{
 	{"needs_action", "needs action", "need action"},
+	{"needs_reply", "may need a reply", "may need a reply"},
 	{"closed", "closed", "closed"},
 	{"merged", "merged", "merged"},
 	{"stale_risk", "stale risk", "stale risks"},
