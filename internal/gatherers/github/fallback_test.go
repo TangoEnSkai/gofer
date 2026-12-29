@@ -80,7 +80,34 @@ func TestClassify(t *testing.T) {
 			with(func(p *prInfo) {
 				p.Latest = []activity{{Kind: "comment", By: "me", ByMe: true, On: "2026-09-24"}, {Kind: "review", By: "octocat", On: "2026-09-25", Text: "could you rename this?"}}
 			}),
-			waitingOnMaintainer, "Last review by octocat on 2026-09-25.", "Check whether it needs a reply.",
+			needsReply, "Last review by octocat on 2026-09-25.", "Check whether it needs a reply.",
+		},
+		"cancelled CI": {with(func(p *prInfo) { p.CI = "cancelled" }), needsAction, "A check was cancelled before it had a result.", "Run the cancelled checks again."},
+		"waiting, then a command and a bot": {
+			with(func(p *prInfo) {
+				p.Latest = []activity{
+					{Kind: "comment", By: "octocat", On: "2026-09-24", Text: "why?"},
+					{Kind: "comment", By: "octocat", On: "2026-09-25", Text: "/review"},
+					{Kind: "comment", By: "codecov", On: "2026-09-26", Text: "Coverage 80%"},
+				}
+			}),
+			needsReply, "Last comment by octocat on 2026-09-24.", "Check whether it needs a reply.",
+		},
+		"I answered, then a command": {
+			with(func(p *prInfo) {
+				p.Latest = []activity{
+					{Kind: "comment", By: "octocat", On: "2026-09-23", Text: "why?"},
+					{Kind: "comment", By: "me", ByMe: true, On: "2026-09-24"},
+					{Kind: "comment", By: "octocat", On: "2026-09-25", Text: "/review"},
+				}
+			}),
+			waitingOnMaintainer, "Waiting for a review or an answer.", "",
+		},
+		"a comment that starts with a path": {
+			with(func(p *prInfo) {
+				p.Latest = []activity{{Kind: "comment", By: "octocat", On: "2026-09-25", Text: "/etc/hosts is wrong here.\nCan you fix it?"}}
+			}),
+			needsReply, "Last comment by octocat on 2026-09-25.", "Check whether it needs a reply.",
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -101,6 +128,7 @@ func TestSignalsHeadline(t *testing.T) {
 	for want, groups := range map[string]map[string][]entry{
 		"1 PR needs action: octo/a#1":       {needsAction: one, staleRisk: two},
 		"2 PRs need action":                 {needsAction: two},
+		"2 PRs may need a reply":            {needsReply: two, merged: one},
 		"1 PR was merged: octo/a#1":         {merged: one, staleRisk: two},
 		"2 PRs were closed without merging": {closed: two, merged: one},
 		"1 PR may go stale: octo/a#1":       {staleRisk: one, readyToMerge: two},

@@ -549,7 +549,9 @@ func TestCISignal(t *testing.T) {
 		want    string
 	}{
 		{map[string]int{"pass": 3, "fail": 1}, "failing"},
-		{map[string]int{"pass": 1, "cancel": 1}, "failing"},
+		{map[string]int{"pass": 1, "cancel": 1}, "cancelled"},
+		{map[string]int{"fail": 1, "cancel": 1}, "failing"},
+		{map[string]int{"pending": 1, "cancel": 1}, "cancelled"},
 		{map[string]int{"pass": 1, "pending": 1}, "pending"},
 		{map[string]int{"pass": 1, "skipping": 2}, "passing"},
 		{map[string]int{"skipping": 1}, "none"},

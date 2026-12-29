@@ -178,6 +178,26 @@ func TestCompareAttention(t *testing.T) {
 	}
 }
 
+// A pull request that waits for a reply is news until the viewer has seen it,
+// and again when somebody writes something newer.
+func TestNeedsReplyAttention(t *testing.T) {
+	const url, reason = "https://github.com/other/a/pull/1", "Last review by octocat on 2026-09-25."
+	for name, tc := range map[string]struct {
+		before runs.Item
+		want   bool
+	}{
+		"newly spoken on": {runs.Item{URL: url, Category: waitingOnMaintainer, Reason: "Waiting for a review or an answer."}, true},
+		"seen before":     {runs.Item{URL: url, Category: needsReply, Reason: reason}, false},
+		"newer comment":   {runs.Item{URL: url, Category: needsReply, Reason: "Last review by octocat on 2026-09-24."}, true},
+	} {
+		r := &run{previous: &runs.Record{Items: []runs.Item{tc.before}}}
+		e := entry{pr: prInfo{Repo: "other/a", URL: url}, category: needsReply, reason: reason}
+		if got := r.compare(&e); got != tc.want {
+			t.Errorf("%s: attention = %v, want %v", name, got, tc.want)
+		}
+	}
+}
+
 func TestWatchedIssues(t *testing.T) {
 	f := newFakeGH(t)
 	comment := func(by, at string) string {

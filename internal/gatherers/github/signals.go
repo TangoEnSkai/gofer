@@ -30,8 +30,8 @@ type prInfo struct {
 	Repo   string `json:"repo"`
 	Number int    `json:"number"`
 
-	// CI is failing, pending, passing, none (no checks), or unknown (the
-	// checks could not be fetched).
+	// CI is failing, cancelled (a check stopped without a result), pending,
+	// passing, none (no checks), or unknown (the checks could not be fetched).
 	CI string `json:"ci"`
 	// Review is changes_requested, approved, review_required, none, or
 	// unknown.
@@ -117,14 +117,17 @@ func newPRInfo(f fetched, viewer string, now time.Time, staleAfterDays int) prIn
 	return info
 }
 
-// ciSignal summarises check buckets. A cancelled check on the head commit
-// blocks a merge like a failing one.
+// ciSignal summarises check buckets. A cancelled check blocks a merge like a
+// failing one, but says nothing about the code: it has to run again, for
+// example because no runner was free.
 func ciSignal(c *gh.CheckReport) string {
 	switch {
 	case c == nil:
 		return "unknown"
-	case c.Buckets["fail"]+c.Buckets["cancel"] > 0:
+	case c.Buckets["fail"] > 0:
 		return "failing"
+	case c.Buckets["cancel"] > 0:
+		return "cancelled"
 	case c.Buckets["pending"] > 0:
 		return "pending"
 	case c.Buckets["pass"] > 0:

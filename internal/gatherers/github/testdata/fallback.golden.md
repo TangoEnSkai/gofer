@@ -12,7 +12,7 @@
 ## Stale risk (2)
 
 - [other-org/lib#5](https://github.com/other-org/lib/pull/5) perf: cache parsed configs
-  It has a stale label; no activity for 20 days. Last comment by github-actions on 2026-09-06. Next: Comment or push to keep it open.
+  It has a stale label; no activity for 20 days. Next: Comment or push to keep it open.
 - [other-org/lib#6](https://github.com/other-org/lib/pull/6) chore: bump deps
   No activity for 16 days. Next: Ping the reviewers or close it.
 

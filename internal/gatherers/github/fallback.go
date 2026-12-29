@@ -2,6 +2,7 @@ package github
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/TangoEnSkai/gofer/internal/routine"
@@ -33,7 +34,7 @@ func classify(pr prInfo) (string, entry) {
 	cat, e := classifySignals(pr)
 	if s := spoke(pr); s != "" {
 		if cat == waitingOnMaintainer && pr.Review != "approved" {
-			e.reason = s // rather than "waiting for an answer"
+			cat, e.reason = needsReply, s // rather than "waiting for an answer"
 		} else {
 			e.reason += " " + s
 		}
@@ -44,14 +45,33 @@ func classify(pr prInfo) (string, entry) {
 	return cat, e
 }
 
-// spoke names the last speaker when that is not the viewer.
+// spoke names the last speaker when that is not the viewer. Reports of bots
+// and commands to them, such as "/review", ask the viewer nothing.
 func spoke(pr prInfo) string {
-	n := len(pr.Latest)
-	if n == 0 || pr.Latest[n-1].ByMe {
-		return ""
+	for _, a := range slices.Backward(pr.Latest) {
+		if a.ByMe {
+			return ""
+		}
+		if !isBot(a.By) && !isCommand(a.Text) {
+			return fmt.Sprintf("Last %s by %s on %s.", a.Kind, oneLine(a.By), a.On)
+		}
 	}
-	last := pr.Latest[n-1]
-	return fmt.Sprintf("Last %s by %s on %s.", last.Kind, oneLine(last.By), last.On)
+	return ""
+}
+
+// bots are accounts that only post reports. gh leaves out the "[bot]" of
+// their logins.
+var bots = []string{"github-actions", "codecov", "codecov-commenter", "google-cla", "claassistant", "sonarqubecloud"}
+
+func isBot(login string) bool {
+	login = strings.ToLower(login)
+	return strings.HasSuffix(login, "[bot]") || slices.Contains(bots, login)
+}
+
+// isCommand reports whether text is one line that starts like "/review".
+func isCommand(text string) bool {
+	text = strings.TrimSpace(text)
+	return len(text) > 1 && text[0] == '/' && text[1] >= 'a' && text[1] <= 'z' && !strings.Contains(text, "\n")
 }
 
 func classifySignals(pr prInfo) (string, entry) {
@@ -63,6 +83,7 @@ func classifySignals(pr prInfo) (string, entry) {
 		}
 	}
 	add(pr.CI == "failing", "CI is failing", "fix the failing checks")
+	add(pr.CI == "cancelled", "a check was cancelled before it had a result", "run the cancelled checks again")
 	add(pr.Review == "changes_requested", "changes were requested", "address the review")
 	add(pr.Mergeable == "conflicting", "it conflicts with the base branch", "resolve the conflicts")
 	if len(facts) > 0 {
@@ -115,6 +136,8 @@ func signalsHeadline(groups map[string][]entry) string {
 	switch {
 	case len(groups[needsAction]) > 0:
 		return count(needsAction, "needs action", "need action")
+	case len(groups[needsReply]) > 0:
+		return count(needsReply, "may need a reply", "may need a reply")
 	case len(groups[closed]) > 0:
 		return count(closed, "was closed without merging", "were closed without merging")
 	case len(groups[merged]) > 0:
