@@ -142,7 +142,7 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
    or CI starts to fail.
 9. **layout** (#73) — under "Waiting on maintainer", PRs without news share one
    line per repository. One that is marked, has a next step, or where somebody
-   else spoke last keeps its own entry.
+   else spoke last (the judge may put such a PR here) keeps its own entry.
 
 ### `github.my_week` (S4, #77)
 

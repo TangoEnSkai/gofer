@@ -14,6 +14,7 @@ const maxDigestWidth = 100
 // digestHeadings colours the groups of a digest by how urgent they are.
 var digestHeadings = map[string]termmd.Color{
 	"Needs action":          termmd.Red,
+	"May need a reply":      termmd.Yellow,
 	"Stale risk":            termmd.Yellow,
 	"Ready to merge":        termmd.Green,
 	"Waiting on maintainer": termmd.Blue,
