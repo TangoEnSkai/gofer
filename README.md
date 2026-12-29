@@ -160,7 +160,7 @@ and [ADR-0008](docs/decisions/0008-signals-only-digest.md).
 | 💬 | Interactive chat with file, search, GitHub, edit and `bash` tools; it asks before every edit and command | 🧪 Built, not yet tested with live Gemini |
 | 🤖 | One-shot prompts for scripts: `gofer -p "..."`, with text or JSON output | 🧪 Built, not yet tested with live Gemini |
 | 💾 | Saved sessions: `--continue` and `--resume <id>` | 🧪 Built, not yet tested with live Gemini |
-| 🛠️ | Chores across many repositories, each in its own git worktree, in a sandbox | 🔜 v0.2.0 |
+| 🛠️ | Chores across many repositories, each in its own git clone, in a sandbox | 🔜 v0.2.0 |
 | 🤝 | Taking chores from Claude Code or Codex as an MCP server, and handing heavy work to them | 🔜 v0.3.0 |
 | 🍺 | Homebrew install and a full-screen terminal UI | 🔜 v1.0.0 |
 

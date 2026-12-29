@@ -25,15 +25,15 @@ does not serve a scenario goes to the backlog.
 | Trigger | Manual (`gofer run ...`) or scheduled |
 | Examples | Sync every fork under `oss/` with upstream and report branches that need a rebase · apply the same small change (Go version bump, CI action update, typo) to N repos and open PRs |
 | Gather | `git`/`gh` state per repo, in parallel |
-| Act | Per repo, in an isolated git worktree: make the change, run checks, commit, open PR |
-| Writes | Local worktrees, remote branches and PRs — requires permission profile + sandbox |
+| Act | Per repo, in its own clone: make the change, run checks, commit, open PR |
+| Writes | Local clones, remote branches and PRs — requires permission profile + sandbox |
 
 ### S3 — Hybrid hand-off (M4, v0.3.0)
 
 | | |
 |---|---|
 | Inbound | A paid agent (Claude Code, Codex) calls `gofer mcp serve` tools to offload chores, e.g. "run S1 now", "check CI on these 5 PRs" |
-| Outbound | gofer hands a task it judges too heavy (e.g. a real bug fix found during S2) to `claude -p` / `codex exec` in the task's worktree, with confirmation |
+| Outbound | gofer hands a task it judges too heavy (e.g. a real bug fix found during S2) to `claude -p` / `codex exec` in the task's clone, with confirmation |
 
 ### S4 — Weekly review (after v0.1.0)
 

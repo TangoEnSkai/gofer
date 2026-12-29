@@ -38,3 +38,4 @@ irreversible, or conflict with a constraint go to the owner first.
 | [0009](0009-excluded-owners.md) | Excluded owners are left out of the query, not filtered afterwards | Accepted |
 | [0010](0010-private-repositories-stay-local.md) | The judge is not told about private repositories | Accepted |
 | [0011](0011-mutes-are-local-state.md) | Muted pull requests are local state that events can end | Accepted |
+| [0012](0012-isolate-write-tasks-in-clones.md) | Write tasks run in their own clone, not in a git worktree | Accepted |

@@ -4,7 +4,7 @@ Status: **Draft** · Owner: @TangoEnSkai
 
 Related: [roadmap](roadmap.md) · [toil tasks](toil-tasks.md) · [decisions](decisions/README.md) ·
 specs: [CLI modes & sessions](specs/cli-modes.md), [routines](specs/routines.md),
-[JSON output](specs/json-output.md)
+[JSON output](specs/json-output.md), [safe writes](specs/safe-writes.md)
 
 ## 1. Positioning
 
@@ -50,7 +50,7 @@ Non-goals: replacing a full IDE-grade coding agent, multi-platform support
                                    ▼
 ┌──────────────────────── Orchestrator ─────────────────────────┐
 │ task queue · worker pool · concurrency & rate limits          │
-│ per task: workspace (in place / git worktree / APFS clone)    │
+│ per task: workspace (in place / own git clone)                │
 │ result aggregation · cost accounting · notifications          │
 └──────────────────────────────┬─────────────────────────────────┘
                                ▼  one ADK runner per task
@@ -80,7 +80,7 @@ internal/agent/       root agent, prompts, model construction
 internal/tools/       fs, edit, search, shell, git, gh, web, delegate
 internal/policy/      permission rules, profiles, confirmation bridge
 internal/sandbox/     sandbox-exec profile generation and exec wrapper
-internal/workspace/   in-place / worktree / APFS clone isolation (M3)
+internal/workspace/   in-place / own clone (M3, ADR-0012)
 internal/mcpserver/   gofer-as-MCP-server
 internal/config/      config loading (~/.config/gofer/config.toml)
 internal/credentials/ API key resolution: env → macOS Keychain (ADR-0004)
@@ -122,10 +122,10 @@ Each task runs its own runner and session. Isolation is chosen per task:
 | Task kind | Strategy | Why |
 |---|---|---|
 | Read-only (summaries, triage, status checks) | Run in place | No conflicts; zero setup cost. |
-| Writes inside a git repo | `git worktree add` on a new branch under `~/.local/state/gofer/worktrees/` | Cheap, shares object store, natural PR flow. |
+| Writes inside a git repo | Its own clone, on a new branch, under `~/.local/state/gofer/tasks/` | Works in the sandbox and never touches the user's checkout; a worktree does neither ([ADR-0012](decisions/0012-isolate-write-tasks-in-clones.md)). |
 | Writes outside git | APFS clone (`cp -c -R`) | Copy-on-write, near-instant on macOS. |
 
-Worktrees are removed after the task unless it produced commits or failed
+Clones are removed after the task unless it produced commits or failed
 (kept for inspection). Concurrency is bounded by a configurable limit and by the
 model's rate limit (important on the free tier).
 

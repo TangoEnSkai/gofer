@@ -9,7 +9,7 @@ milestone have task issues ([ADR-0001](decisions/0001-value-first-roadmap.md)).
 | [M0 Spike](https://github.com/TangoEnSkai/gofer/milestone/6) | Validate ADK for Go v2 | ✅ [Go](spikes/adk-v2.md): contract tests in CI; `workflow` adopted ([ADR-0005](decisions/0005-adopt-adk-workflow.md)); live check moved to #28 | done | — |
 | [M1 First Errand](https://github.com/TangoEnSkai/gofer/milestone/1) | Interactive agent with core and `gh` read tools | `gofer -p "summarize my open PRs"` works against real Gemini | 2027-01-15 | — |
 | [M2 Daily Driver](https://github.com/TangoEnSkai/gofer/milestone/2) | Read-only routines, parallel gather, launchd | S1 runs unattended every weekday | 2027-01-15 | v0.1.0 |
-| [M3 Safe Writes](https://github.com/TangoEnSkai/gofer/milestone/3) | Permissions, sandbox, checkpoints, worktree isolation | S2 | 2027-02-26 | v0.2.0 |
+| [M3 Safe Writes](https://github.com/TangoEnSkai/gofer/milestone/3) | Permissions, sandbox, a clone per task | S2 | 2027-02-26 | v0.2.0 |
 | [M4 Hybrid](https://github.com/TangoEnSkai/gofer/milestone/4) | MCP server mode, delegation | S3 | 2027-03-31 | v0.3.0 |
 | [M5 Polish](https://github.com/TangoEnSkai/gofer/milestone/5) | TUI, evals, distribution | Homebrew install + README demo | 2027-04-30 | v1.0.0 |
 
@@ -29,7 +29,7 @@ go out of date.
 |---|---|---|---|---|---|
 | G1 | gofer works every morning | Consecutive weekdays S1 ran unattended and delivered a digest | 3, then release v0.1.0 | 2027-01-15 | #51, #52, #25 |
 | G2 | It replaces the paid watch tasks | Digests delivered over 10 weekdays; paid watch runs per week | ≥ 9 of 10; 35 → 0 | 2027-01-29 | #53 |
-| G3 | It does chores, not only reports them | S2: forks synced by one command; one change opened as PRs in several repos; writes outside the task's worktree | All forks cloned locally (13 at baseline); ≥ 3 repos; 0 | 2027-02-26 | #54, #55 |
+| G3 | It does chores, not only reports them | S2: forks synced by one command; one change opened as PRs in several repos; writes outside the task's clone | All forks cloned locally (13 at baseline); ≥ 3 repos; 0 | 2027-02-26 | #54, #55 |
 | G4 | Paid agents hand work to it | S3: chores a paid agent ran through `gofer mcp serve` in one normal week | ≥ 5 | 2027-03-31 | epic #6 |
 | G5 | Someone else can use it | Time from `brew install` to a first digest on a clean Mac account | ≤ 5 minutes, plus a README demo | 2027-04-30 | epics #7, #8 |
 
@@ -45,7 +45,7 @@ take longer than the code.
   in ([ADR-0010](decisions/0010-private-repositories-stay-local.md)).
 - Only an answer typed after the question approves a tool call.
 - CI finds no known vulnerability that gofer's code can reach.
-- Unattended runs write nothing before M3, and nothing outside their worktree after it.
+- Unattended runs write nothing before M3, and nothing outside the task's clone after it.
 - The model costs $0, with at most one call per routine run.
 - No single dependency stops a routine ([ADR-0008](decisions/0008-signals-only-digest.md)).
 - ADK is brought up to date at the start of each milestone, in its own PR.
@@ -90,5 +90,5 @@ M0 #17 spike ─┬─> M1 #9 agent loop ─┬─> #10 file/search ─┐
 | Free-tier rate limits | Gather-then-judge ([ADR-0002](decisions/0002-gather-then-judge.md)); limiter + backoff (#22); Flash-Lite for sub-tasks |
 | Free-tier data use | Directory deny list; no employer code |
 | launchd environment (no PATH, no env secrets) | Explicit PATH in plist; Keychain credentials ([ADR-0004](decisions/0004-cli-and-credentials.md)); `gofer doctor` |
-| `sandbox-exec` is deprecated | Still used by major agent CLIs on macOS; fall back to permission-only mode if it breaks |
+| `sandbox-exec` is deprecated | Still used by major agent CLIs on macOS; write tasks refuse to run without it ([ADR-0012](decisions/0012-isolate-write-tasks-in-clones.md)) |
 | Scope creep toward a full coding agent | Scenario gate: features that serve no scenario go to the backlog |
