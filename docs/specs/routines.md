@@ -103,7 +103,7 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
 
    | Signal | Source |
    |---|---|
-   | `ci` = failing / pending / passing / none | check buckets |
+   | `ci` = failing / cancelled / pending / passing / none | check buckets; `cancelled` = a check stopped without a result and none failed |
    | `review` = changes_requested / approved / review_required / none | `reviewDecision` |
    | `mergeable` | `mergeable` |
    | `days_since_activity` | `updatedAt` |
@@ -128,7 +128,9 @@ The runner appends `AgentNode(judge)` after `Last` and runs the workflow via
    `fyi` with "not classified").
 6. **fallback** — fixed rules put each PR in the first category of the judge's
    instruction that the signals decide. They cannot tell whether a comment asks
-   a question, so the reason names who spoke last. An approved PR that GitHub
+   a question, so a waiting PR somebody else spoke on last goes to its own
+   section, `needs_reply`, with who and when. Reports of known bots and one-line
+   commands such as `/review` do not count. An approved PR that GitHub
    blocks (`mergeStateStatus`) is waiting on a maintainer, not ready. The digest
    starts with a note that no model was used and why.
 7. **changes** — an open PR that the previous run did not list, or listed in
