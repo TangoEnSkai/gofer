@@ -9,11 +9,13 @@ You need macOS and [Go](https://go.dev/dl/). The tests use a scripted model and
 fake GitHub data. They need no API key, and they do not touch your schedules.
 
 ```sh
-make build   # bin/gofer
-make test    # all tests, with the race detector
+make build
+make test
 make vet
 make fmt
 ```
+
+`make build` writes `bin/gofer`, and `make test` includes the race detector.
 
 To see what a routine would send to the model, without sending it:
 
