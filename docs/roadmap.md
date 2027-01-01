@@ -8,7 +8,7 @@ milestone have task issues ([ADR-0001](decisions/0001-value-first-roadmap.md)).
 |---|---|---|---|---|
 | [M0 Spike](https://github.com/TangoEnSkai/gofer/milestone/6) | Validate ADK for Go v2 | ✅ [Go](spikes/adk-v2.md): contract tests in CI; `workflow` adopted ([ADR-0005](decisions/0005-adopt-adk-workflow.md)); live check moved to #28 | done | — |
 | [M1 First Errand](https://github.com/TangoEnSkai/gofer/milestone/1) | Interactive agent with core and `gh` read tools | `gofer -p "summarize my open PRs"` works against real Gemini | 2027-01-15 | — |
-| [M2 Daily Driver](https://github.com/TangoEnSkai/gofer/milestone/2) | Read-only routines, parallel gather, launchd | S1 runs unattended every weekday | 2027-01-15 | v0.1.0 |
+| [M2 Daily Driver](https://github.com/TangoEnSkai/gofer/milestone/2) | Read-only routines, parallel gather, launchd | ✅ S1 runs unattended every weekday: 7 of 7 scheduled runs delivered from 2026-12-24 to 2027-01-01 | done | [v0.1.0](https://github.com/TangoEnSkai/gofer/releases/tag/v0.1.0), 2027-01-01 |
 | [M3 Safe Writes](https://github.com/TangoEnSkai/gofer/milestone/3) | Permissions, sandbox, a clone per task | S2 | 2027-02-26 | v0.2.0 |
 | [M4 Hybrid](https://github.com/TangoEnSkai/gofer/milestone/4) | MCP server mode, delegation | S3 | 2027-03-31 | v0.3.0 |
 | [M5 Polish](https://github.com/TangoEnSkai/gofer/milestone/5) | TUI, evals, distribution | Homebrew install + README demo | 2027-04-30 | v1.0.0 |
@@ -27,7 +27,7 @@ go out of date.
 
 | # | Goal | Measure | Target | By | Needs |
 |---|---|---|---|---|---|
-| G1 | gofer works every morning | Consecutive weekdays S1 ran unattended and delivered a digest | 3, then release v0.1.0 | 2027-01-15 | #51, #52, #25 |
+| G1 ✅ | gofer works every morning | Consecutive weekdays S1 ran unattended and delivered a digest | 3, then release v0.1.0 | 2027-01-15 | #51, #52, #25 |
 | G2 | It replaces the paid watch tasks | Digests delivered over 10 weekdays; paid watch runs per week | ≥ 9 of 10; 35 → 0 | 2027-01-29 | #53 |
 | G3 | It does chores, not only reports them | S2: forks synced by one command; one change opened as PRs in several repos; writes outside the task's clone | All forks cloned locally (13 at baseline); ≥ 3 repos; 0 | 2027-02-26 | #54, #55 |
 | G4 | Paid agents hand work to it | S3: chores a paid agent ran through `gofer mcp serve` in one normal week | ≥ 5 | 2027-03-31 | epic #6 |
