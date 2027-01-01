@@ -38,8 +38,9 @@ on GitHub and tells you which ones need you.
 - 🔒 **Read-only routines.** A scheduled run has no tool that could write to GitHub, edit a file, or start a shell.
 
 > [!NOTE]
-> gofer is in early development, and v0.1.0 is not released yet. The pull request
-> digest works today; see [what works today](#-what-works-today) for the rest.
+> gofer is in early development: before v1.0.0, a minor version may break
+> something. The pull request digest is ready for daily use; see
+> [what works today](#-what-works-today) for the rest.
 
 ## 🚀 Quick start
 
