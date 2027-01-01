@@ -47,7 +47,54 @@ jobs:
           go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           GOOS=darwin "$(go env GOPATH)/bin/govulncheck" ./...
 
+  # All tests, on Linux. Only code that needs macOS behaves differently there;
+  # the macos job covers it.
   test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: go test -race ./...
+      - run: GOOS=darwin go build ./...
+
+  # Says whether a pull request changes what depends on macOS. A macOS runner
+  # can take hours to become free, so other pull requests do not wait for one.
+  scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.diff.outputs.macos }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        # A pull request is checked out as its merge commit, whose first
+        # parent is the base branch.
+        run: |
+          macos=true
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only HEAD^1 HEAD)
+            echo "$files"
+            if ! grep -qE '^(internal/(launchd|config|credentials|notify|tools)/|cmd/gofer/input|go\.(mod|sum)$|\.github/workflows/)|_darwin(_test)?\.go$' <<<"$files"; then
+              macos=false
+            fi
+          fi
+          echo "macos=$macos" | tee -a "$GITHUB_OUTPUT"
+
+  # On main and every week: everything. On a pull request: only if scope says
+  # so, and it is skipped otherwise.
+  macos:
+    needs: scope
+    if: needs.scope.outputs.macos == 'true'
     runs-on: macos-latest
     timeout-minutes: 15
     steps:
